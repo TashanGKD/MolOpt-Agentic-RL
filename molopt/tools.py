@@ -1,0 +1,345 @@
+"""Local RDKit tool backend for MolOpt-Agent.
+
+The tool environment is deterministic, purely local (CPU, <5ms per call),
+and never participates in gradient updates — matching PyTRIO's ReTool / Search-R1
+separation between remote LLM training and local scientific simulation.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from molopt.chemistry import (
+    MoleculeComparison,
+    MoleculeProfile,
+    analyze_molecule,
+    compare_molecules,
+)
+from molopt.data import MolOptTask
+
+
+@dataclass
+class ToolCallRecord:
+    """Audit record of one tool call inside a trajectory."""
+
+    turn: int
+    tool_name: str
+    arguments: dict[str, Any]
+    success: bool
+    valid_smiles: bool
+    canonical_smiles: str | None
+    profile: MoleculeProfile | None
+    comparison: MoleculeComparison | None
+    observation: str
+    latency_ms: float
+
+
+@dataclass
+class ToolStats:
+    """Aggregated tool execution metrics for logging to SwanLab."""
+
+    total_calls: int = 0
+    success_calls: int = 0
+    error_calls: int = 0
+    valid_smiles_calls: int = 0
+    invalid_smiles_calls: int = 0
+    total_latency_ms: float = 0.0
+    records: list[ToolCallRecord] = field(default_factory=list)
+
+    @property
+    def success_rate(self) -> float:
+        return self.success_calls / self.total_calls if self.total_calls else 0.0
+
+    @property
+    def valid_smiles_rate(self) -> float:
+        denom = self.valid_smiles_calls + self.invalid_smiles_calls
+        return self.valid_smiles_calls / denom if denom else 0.0
+
+    @property
+    def mean_latency_ms(self) -> float:
+        return self.total_latency_ms / self.total_calls if self.total_calls else 0.0
+
+
+def _build_diagnostic_hints(
+    task: MolOptTask,
+    profile: MoleculeProfile,
+    comparison: MoleculeComparison | None,
+) -> list[str]:
+    """Generate concise, deterministic cheminformatics diagnostics."""
+    hints: list[str] = []
+    assert profile.qed is not None and profile.logp is not None and profile.sa_score is not None
+    assert profile.mw is not None
+
+    if comparison is not None and comparison.valid:
+        if comparison.is_identical:
+            hints.append("Candidate is identical to the seed molecule; make a structural modification.")
+        if comparison.tanimoto_similarity is not None and comparison.tanimoto_similarity < task.min_tanimoto:
+            hints.append(
+                f"Tanimoto similarity ({comparison.tanimoto_similarity:.3f}) is below "
+                f"the required floor ({task.min_tanimoto:.2f}); preserve more of the core scaffold."
+            )
+
+    if profile.qed < task.target_qed:
+        hints.append(f"QED ({profile.qed:.3f}) is still below target ({task.target_qed:.2f}).")
+
+    if profile.logp > task.logp_max:
+        hints.append(
+            f"LogP ({profile.logp:.2f}) is above target ceiling ({task.logp_max:.2f}); "
+            "consider replacing lipophilic groups (e.g., halogens/alkyl chains) with polar bioisosteres."
+        )
+    elif profile.logp < task.logp_min:
+        hints.append(
+            f"LogP ({profile.logp:.2f}) is below target floor ({task.logp_min:.2f}); "
+            "consider reducing excess polar groups or adding small lipophilic substituents."
+        )
+
+    if profile.sa_score > task.max_sa:
+        hints.append(
+            f"SA Score ({profile.sa_score:.2f}) exceeds ceiling ({task.max_sa:.2f}); "
+            "simplify complex rings/stereocenters for easier synthesis."
+        )
+
+    if profile.mw > 500.0:
+        hints.append(f"Molecular weight ({profile.mw:.1f} Da) exceeds Lipinski 500 Da limit; trim bulky groups.")
+
+    if profile.alerts:
+        alert_preview = ", ".join(profile.alerts[:4])
+        hints.append(f"Structural alerts detected ({len(profile.alerts)}): {alert_preview}. Remove/replace alert motifs.")
+
+    if not hints:
+        hints.append("All target physicochemical, similarity, and medicinal-chemistry criteria are satisfied!")
+
+    return hints
+
+
+class RDKitToolExecutor:
+    """Per-trajectory RDKit tool executor bound to a specific MolOptTask."""
+
+    def __init__(self, task: MolOptTask) -> None:
+        self.task = task
+        self.stats = ToolStats()
+
+    def execute(self, tool_name: str, arguments: dict[str, Any], turn: int) -> ToolCallRecord:
+        """Execute a tool call synchronously (CPU <5ms) and return a structured record."""
+        t0 = time.perf_counter()
+        self.stats.total_calls += 1
+
+        try:
+            if tool_name == "evaluate_molecule":
+                record = self._run_evaluate_molecule(arguments, turn, t0)
+            elif tool_name == "compare_molecules":
+                record = self._run_compare_molecules(arguments, turn, t0)
+            else:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                obs = json.dumps(
+                    {
+                        "error": f"Unknown tool '{tool_name}'. Available tools: evaluate_molecule, compare_molecules."
+                    },
+                    ensure_ascii=False,
+                )
+                self.stats.error_calls += 1
+                self.stats.total_latency_ms += latency_ms
+                record = ToolCallRecord(
+                    turn=turn,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    success=False,
+                    valid_smiles=False,
+                    canonical_smiles=None,
+                    profile=None,
+                    comparison=None,
+                    observation=obs,
+                    latency_ms=latency_ms,
+                )
+        except Exception as exc:  # noqa: BLE001
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            obs = json.dumps({"error": f"Tool execution error: {exc}"}, ensure_ascii=False)
+            self.stats.error_calls += 1
+            self.stats.total_latency_ms += latency_ms
+            record = ToolCallRecord(
+                turn=turn,
+                tool_name=tool_name,
+                arguments=arguments,
+                success=False,
+                valid_smiles=False,
+                canonical_smiles=None,
+                profile=None,
+                comparison=None,
+                observation=obs,
+                latency_ms=latency_ms,
+            )
+
+        self.stats.records.append(record)
+        return record
+
+    def _run_evaluate_molecule(
+        self,
+        arguments: dict[str, Any],
+        turn: int,
+        t0: float,
+    ) -> ToolCallRecord:
+        smiles = arguments.get("smiles")
+        if not isinstance(smiles, str) or not smiles.strip():
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            self.stats.error_calls += 1
+            self.stats.invalid_smiles_calls += 1
+            self.stats.total_latency_ms += latency_ms
+            obs = json.dumps(
+                {"valid": False, "error": "Argument 'smiles' must be a non-empty string."},
+                ensure_ascii=False,
+            )
+            return ToolCallRecord(
+                turn=turn,
+                tool_name="evaluate_molecule",
+                arguments=arguments,
+                success=False,
+                valid_smiles=False,
+                canonical_smiles=None,
+                profile=None,
+                comparison=None,
+                observation=obs,
+                latency_ms=latency_ms,
+            )
+
+        profile = analyze_molecule(smiles)
+        if not profile.valid:
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            self.stats.success_calls += 1
+            self.stats.invalid_smiles_calls += 1
+            self.stats.total_latency_ms += latency_ms
+            obs = json.dumps(
+                {
+                    "valid": False,
+                    "input_smiles": smiles,
+                    "error": profile.error,
+                    "hint": "Fix SMILES syntax, ring closure digits, parentheses, or atom valences and retry.",
+                },
+                ensure_ascii=False,
+            )
+            return ToolCallRecord(
+                turn=turn,
+                tool_name="evaluate_molecule",
+                arguments=arguments,
+                success=True,
+                valid_smiles=False,
+                canonical_smiles=None,
+                profile=profile,
+                comparison=None,
+                observation=obs,
+                latency_ms=latency_ms,
+            )
+
+        comparison = compare_molecules(self.task.seed_smiles, smiles, compute_mcs=False)
+        hints = _build_diagnostic_hints(self.task, profile, comparison)
+
+        assert profile.qed is not None and profile.logp is not None and profile.sa_score is not None
+        assert comparison.tanimoto_similarity is not None
+        checks = {
+            "qed_ok": profile.qed >= self.task.target_qed,
+            "tanimoto_ok": comparison.tanimoto_similarity >= self.task.min_tanimoto,
+            "logp_ok": self.task.logp_min <= profile.logp <= self.task.logp_max,
+            "sa_ok": profile.sa_score <= self.task.max_sa,
+            "alerts_clean": len(profile.alerts) == 0,
+            "modified_from_seed": not comparison.is_identical,
+        }
+
+        payload = {
+            "valid": True,
+            "canonical_smiles": profile.canonical_smiles,
+            "properties": {
+                "QED": profile.qed,
+                "LogP": profile.logp,
+                "SA_Score": profile.sa_score,
+                "MW": profile.mw,
+                "TPSA": profile.tpsa,
+                "HBD": profile.hbd,
+                "HBA": profile.hba,
+                "RotBonds": profile.rotatable_bonds,
+                "Lipinski_Violations": profile.lipinski_violations,
+            },
+            "alerts": list(profile.alerts),
+            "vs_seed": {
+                "is_identical": comparison.is_identical,
+                "tanimoto_similarity": comparison.tanimoto_similarity,
+                "scaffold_similarity": comparison.scaffold_similarity,
+                "delta_QED": comparison.delta_qed,
+                "delta_LogP": comparison.delta_logp,
+                "delta_SA": comparison.delta_sa,
+            },
+            "constraint_checks": checks,
+            "diagnostics": hints,
+        }
+
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        self.stats.success_calls += 1
+        self.stats.valid_smiles_calls += 1
+        self.stats.total_latency_ms += latency_ms
+        obs = json.dumps(payload, ensure_ascii=False)
+        return ToolCallRecord(
+            turn=turn,
+            tool_name="evaluate_molecule",
+            arguments=arguments,
+            success=True,
+            valid_smiles=True,
+            canonical_smiles=profile.canonical_smiles,
+            profile=profile,
+            comparison=comparison,
+            observation=obs,
+            latency_ms=latency_ms,
+        )
+
+    def _run_compare_molecules(
+        self,
+        arguments: dict[str, Any],
+        turn: int,
+        t0: float,
+    ) -> ToolCallRecord:
+        smiles_a = arguments.get("smiles_a")
+        smiles_b = arguments.get("smiles_b")
+        if not isinstance(smiles_a, str) or not isinstance(smiles_b, str):
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            self.stats.error_calls += 1
+            self.stats.invalid_smiles_calls += 1
+            self.stats.total_latency_ms += latency_ms
+            obs = json.dumps(
+                {"valid": False, "error": "Arguments 'smiles_a' and 'smiles_b' must be strings."},
+                ensure_ascii=False,
+            )
+            return ToolCallRecord(
+                turn=turn,
+                tool_name="compare_molecules",
+                arguments=arguments,
+                success=False,
+                valid_smiles=False,
+                canonical_smiles=None,
+                profile=None,
+                comparison=None,
+                observation=obs,
+                latency_ms=latency_ms,
+            )
+
+        comp = compare_molecules(smiles_a, smiles_b, compute_mcs=True)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        self.stats.success_calls += 1
+        if comp.valid:
+            self.stats.valid_smiles_calls += 1
+        else:
+            self.stats.invalid_smiles_calls += 1
+        self.stats.total_latency_ms += latency_ms
+
+        obs = json.dumps(comp.to_dict(), ensure_ascii=False)
+        return ToolCallRecord(
+            turn=turn,
+            tool_name="compare_molecules",
+            arguments=arguments,
+            success=True,
+            valid_smiles=comp.valid,
+            canonical_smiles=comp.candidate_canonical,
+            profile=None,
+            comparison=comp,
+            observation=obs,
+            latency_ms=latency_ms,
+        )

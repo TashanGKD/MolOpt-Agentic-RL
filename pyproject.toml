@@ -1,0 +1,35 @@
+[project]
+name = "molopt-agent"
+version = "0.1.0"
+description = "Multi-turn Drug Molecule Optimization Agentic RL Tutorial built with PyTRIO, RDKit, and SwanLab"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pytrio>=0.2.7",
+    "rdkit>=2024.3.5",
+    "swanlab>=0.5.0",
+    "datasets>=3.0.0",
+    "transformers>=4.48.0",
+    "numpy>=1.26.0",
+    "matplotlib>=3.9.0",
+    "pillow>=10.0.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["molopt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -85,4 +85,4 @@ uv run python eval.py --mode tool-use --model-path "<SAVED_WEIGHTS_PATH>" --run-
 
 ## 完整实战教程
 
-详见 [docs/tutorial.md](docs/tutorial.md)，涵盖原理拆解、Reward 防作弊数学设计、PyTRIO 多轮 Datum 对齐细节、SwanLab 监控指标解读与消融实验方案。
+详见 [docs/tutorial.md](docs/tutorial.md)（《MolOpt-RL：一杯瑞幸，用 Agentic RL 训练一个药物分子优化 Agent》）：从「药物分子优化为什么天生适合 Agentic RL」讲起，涵盖训推 Pipeline 与分子生命周期 5 步拆解、同一批未见测试分子的 Before/After 实测对照、MCS 对齐 2D 进化条与 3D 构象可视化、ZINC-250k 数据筛选、阻断 Reward Hacking 的四道防线、20 步 PPO 配置与 PyTRIO 真实账单拆解，以及可一键复现的训练命令与后续探索方向。

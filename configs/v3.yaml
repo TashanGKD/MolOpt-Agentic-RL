@@ -1,0 +1,109 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v3 (Qwen3.8-27B Stabilized Agentic RL)
+# ------------------------------------------------------------------------------
+# 目标：在更强化学先验基座 Qwen/Qwen3.8-27B（零训练即 30.0% 5项全达标、97.5% 合法、
+#       77.0% 骨架保持）上运行已验证零崩塌的稳态 Agentic RL，冲击 45%–60%+ 未见骨架达标率。
+#
+# 针对 27B 基座的关键调优：
+#   1. 轻量 Reverse-KL 锚定（kl_coef=0.01）：比 v2.1 的 0.02 更轻，既守住 27B 的 97.5%
+#      SMILES 语法与 77% 骨架把控力，又释放探索空间去突破 QED >= 0.80 瓶颈；
+#   2. 适配 27B 的稳态学习率（lr=1.0e-5, warmup=4, cosine->15%）与适中 Clip-Higher（1.24）；
+#   3. 轨迹长度归一化（per_trajectory）+ 含环先导训练集对齐（复用 data/v2/ 2,322 条含环分子，
+#      与 data/v2/test.jsonl 200 题未见 Murcko 骨架 100% 同口径对比）；
+#   4. 适配 27B 显存与成本预算：steps=50、batch_size=4、group_size=6、
+#      max_padded_tokens_per_micro_batch=16384；每 10 步 Dev 评测 + 双存盘（sampler + state）。
+#
+# 一键运行（直接复用 data/v2/）：
+#   uv run python train.py --config configs/v3.yaml
+#   uv run python eval.py --config configs/v3.yaml --model-path "<V3_BEST_OR_FINAL_PATH>" \
+#     --compare-summaries outputs/eval_v2/v2-base-tool-use/summary.json \
+#       outputs/eval_v2/v2-step40/summary.json \
+#       outputs/eval_v2/v2_1/summary.json \
+#       outputs/eval_v2/v2-qwen38-27b-base-tool-use/summary.json
+# ==============================================================================
+
+experiment: v3
+description: "v3 Qwen3.8-27B stabilized Agentic RL (50 steps, KL=0.01, lr=1e-5, length-norm, cyclic-only)"
+
+data:
+  source: zinc
+  output_dir: data/v2
+  train_size: 3000
+  dev_size: 100
+  test_size: 200
+  max_scan: 0
+  split_method: scaffold
+  max_per_scaffold: 5
+  stratify_qed: true
+  num_qed_bins: 5
+  min_seed_qed: 0.25
+  max_seed_qed: 0.62
+  min_heavy: 12
+  max_heavy: 38
+  target_qed: 0.80
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 3.5
+  max_sa: 3.5
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.8-27B
+  lora_rank: 32
+  train_data: data/v2/train.jsonl
+  dev_data: data/v2/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v3
+  steps: 50
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 16
+  temperature: 0.85
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.24
+  kl_coef: 0.01
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: false
+  learning_rate: 1.0e-5
+  lr_schedule: cosine
+  warmup_steps: 4
+  min_lr_ratio: 0.15
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 10
+  eval_limit: 50
+  eval_temperature: 0.2
+  save_every: 10
+  save_state_every: 10
+  save_final_state: true
+  vis_every: 5
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v3
+  weights_name: v3
+
+eval:
+  base_model: Qwen/Qwen3.8-27B
+  mode: tool-use
+  test_data: data/v2/test.jsonl
+  output_dir: outputs/eval_v3
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 16
+  enable_thinking: false
+  run_name: v3

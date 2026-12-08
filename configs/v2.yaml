@@ -1,0 +1,100 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v2 (Scaled Data + Murcko Split + Deeper RL)
+# ------------------------------------------------------------------------------
+# 目标：扩展数据规模与训练深度，防止骨架泄漏并释放更长多轮探索能力
+#   - 数据：ZINC-250k 全分布扫描 + QED 分层均衡 + Bemis-Murcko 骨架零泄漏划分
+#           （3,000 train / 100 dev / 200 test，单骨架上限 5 个分子）
+#   - 训练：100 步 PPO（可 CLI 覆盖至 80–150 步）· max_tool_calls=6 · Cosine LR
+#           · 每 20 步在未见骨架 dev 集评测并自动记录最优权重
+#
+# 一键运行：
+#   uv run python prepare_data.py --config configs/v2.yaml
+#   uv run python train.py --config configs/v2.yaml
+#   uv run python eval.py --config configs/v2.yaml --mode tool-use --model-path "<PATH>"
+#
+# 如需覆盖单项参数（例如扩到 5,000 条训练或 150 步），直接追加 CLI 参数即可：
+#   uv run python prepare_data.py --config configs/v2.yaml --train-size 5000
+#   uv run python train.py --config configs/v2.yaml --steps 150
+# ==============================================================================
+
+experiment: v2
+description: "v2 scaled data (3000 Murcko-split ZINC-250k) + 100 PPO steps + 6 tool calls"
+
+data:
+  source: zinc
+  output_dir: data/v2
+  train_size: 3000
+  dev_size: 100
+  test_size: 200
+  max_scan: 0
+  split_method: scaffold
+  max_per_scaffold: 5
+  stratify_qed: true
+  num_qed_bins: 5
+  min_seed_qed: 0.25
+  max_seed_qed: 0.62
+  min_heavy: 12
+  max_heavy: 38
+  target_qed: 0.80
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 3.5
+  max_sa: 3.5
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.5-4B
+  lora_rank: 32
+  train_data: data/v2/train.jsonl
+  dev_data: data/v2/dev.jsonl
+  output_dir: outputs/v2
+  steps: 100
+  batch_size: 6
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 24576
+  max_concurrency: 16
+  temperature: 0.8
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.28
+  normalize_adv_std: false
+  learning_rate: 3.0e-5
+  lr_schedule: cosine
+  warmup_steps: 5
+  min_lr_ratio: 0.1
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 20
+  eval_limit: 50
+  eval_temperature: 0.2
+  save_every: 20
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 10
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v2
+  weights_name: v2
+
+eval:
+  base_model: Qwen/Qwen3.5-4B
+  mode: tool-use
+  test_data: data/v2/test.jsonl
+  output_dir: outputs/eval_v2
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 16
+  enable_thinking: false
+  run_name: v2

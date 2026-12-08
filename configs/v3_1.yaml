@@ -1,0 +1,106 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v3.1 (Qwen3.8-27B Unleashed GRPO + Sharp Signal)
+# ------------------------------------------------------------------------------
+# 目标：解决 v3（30% -> 32%, KL 仅 0.018）更新信号过弱的问题，充分释放 Qwen3.8-27B
+#       在 200 题未见 Murcko 骨架测试集（data/v2/test.jsonl）上的多轮优化上限。
+#
+# 核心改进（针对 v3 实测诊断精准下药）：
+#   1. 标准 GRPO 组内 Z-score 归一化（normalize_adv_std=true, adv_std_floor=0.05,
+#      adv_clip=3.0）：解决 27B 奖励挤在 [0.67, 1.00] 窄带导致原始 r-mean 仅 ±0.08 的问题；
+#   2. 训练期严格全达标锐化奖励（strict_success_bonus=0.5）：把“4项绿唯独QED差一点(0.82)”
+#      与“5项全绿(1.00+0.50)”的梯度间距放大 3.8×（评测与日志仍记录原始 [-0.5, 1.0] reward，
+#      与全部历史实验 100% 同口径）；
+#   3. 释放有效更新步长：lr=1.5e-5（warmup=4, cosine->20%）、kl_coef=0.003（轻锚定防崩塌
+#      但不抵消提 QED 梯度）、clip_high=1.28（完整 Clip-Higher 鼓励发现高 QED 替换）；
+#   4. steps=40、batch_size=4、group_size=6、length_normalize=per_trajectory、
+#      filter_cyclic_only=true，每 10 步 Dev 评测 + 双存盘（sampler + state）。
+# ==============================================================================
+
+experiment: v3.1
+description: "v3.1 Qwen3.8-27B GRPO (std-norm + strict-pass bonus + kl=0.003 + lr=1.5e-5 + 40 steps)"
+
+data:
+  source: zinc
+  output_dir: data/v2
+  train_size: 3000
+  dev_size: 100
+  test_size: 200
+  max_scan: 0
+  split_method: scaffold
+  max_per_scaffold: 5
+  stratify_qed: true
+  num_qed_bins: 5
+  min_seed_qed: 0.25
+  max_seed_qed: 0.62
+  min_heavy: 12
+  max_heavy: 38
+  target_qed: 0.80
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 3.5
+  max_sa: 3.5
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.8-27B
+  lora_rank: 32
+  train_data: data/v2/train.jsonl
+  dev_data: data/v2/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v3_1
+  steps: 40
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 16
+  temperature: 0.85
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.28
+  kl_coef: 0.003
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: true
+  adv_std_floor: 0.05
+  adv_clip: 3.0
+  strict_success_bonus: 0.5
+  learning_rate: 1.5e-5
+  lr_schedule: cosine
+  warmup_steps: 3
+  min_lr_ratio: 0.20
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 10
+  eval_limit: 50
+  eval_temperature: 0.2
+  save_every: 10
+  save_state_every: 10
+  save_final_state: true
+  vis_every: 5
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v3.1
+  weights_name: v3_1
+
+eval:
+  base_model: Qwen/Qwen3.8-27B
+  mode: tool-use
+  test_data: data/v2/test.jsonl
+  output_dir: outputs/eval_v3
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 16
+  enable_thinking: false
+  run_name: v3_1

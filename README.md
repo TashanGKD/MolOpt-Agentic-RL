@@ -7,8 +7,11 @@
 一个完整可运行、零本地 GPU 依赖的 **AI for Science × Agentic RL** 实战项目与教程。
 通过 **PyTRIO**（云端 LoRA 采样与 PPO/GRPO 更新）+ **RDKit**（本地毫秒级药物化学工具引擎）+ **SwanLab**（指标与分子进化图实时追踪），训练 `Qwen/Qwen3.5-4B` 像药物化学家一样多轮诊断并优化先导化合物。
 
-> **20 步 PPO 实测结果（40 个未见 ZINC-250k 测试分子 · PyTRIO 总花销 ¥13.52）**：
-> `Valid Modified SMILES`: `5.0% → 90.0%`（合法分子率 `97.5%`） · `5 项全达标`: `2.5% → 15.0% (6×)` · `平均 Reward`: `-0.429 → +0.589` · `截断率`: `85.0% → 0.0%` · [SwanLab 完整曲线](https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/runs/7sdd2nl8) · [完整图文教程](docs/tutorial.md)
+> **v1 最小闭环实测（`Qwen3.5-4B` · 20 步 PPO · 40 题 · PyTRIO 总花销 ¥13.52）**：
+> `Valid Modified SMILES`: `5.0% → 90.0%`（合法分子率 `97.5%`） · `5 项全达标`: `2.5% → 15.0% (6×)` · `平均 Reward`: `-0.429 → +0.589` · `截断率`: `85.0% → 0.0%` · [SwanLab 完整曲线](https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/runs/7sdd2nl8) · [v1 完整图文教程](docs/tutorial.md)
+>
+> **v2 → v3.1 进阶实测（200 题严格未见 Bemis-Murcko 骨架 · 158 个全新骨架 · 0 骨架泄漏）**：
+> `4B Base (6.0%) → 4B v2 (22.5%) → 27B Base (30.0%) → 27B v3 (32.0%) → 27B v3.1 (Reward +0.793 / 100% 合法) → 27B v3.1 @ Best-of-4`：**5 项全达标 `53.0%`（正常先导区 `75.0%`） · 平均 Reward `+0.884` · 平均 QED `0.811`** · [v2–v3.1 完整实验报告](docs/experiments_v2_v3.md)
 
 ## 效果速览
 
@@ -41,6 +44,20 @@
 </div>
 
 *真实账单拆解：20 步训练 ¥11.78 + 4 组 40 题评测 ¥1.74 = **¥13.52**；其中 87% 的 token 花在多轮交互的上下文 Prefill 上——本地 1,748 次 RDKit 诊断的等待时间完全不计费。*
+
+## 进阶探索：`v2 → v3.1`（未见 Murcko 骨架大榜 & Test-Time Scaling）
+
+在 `v1` 跑通最小闭环后，我们进一步将数据扩展至 **ZINC-250k 全分布 + Bemis-Murcko 零骨架泄漏划分（`3,264 train / 100 dev / 200 test`）**，系统性地解决了 **4B 长程 RL 策略崩塌（Reverse-KL + 轨迹长度归一化）** 与 **27B 强基座窄带优势衰减（GRPO Z-score + 严格达标锐化）**，并在推理期引入 **RDKit 精确验证器 Best-of-K**：
+
+<div align="center">
+  <img src="./docs/images/v2_v3/v2_v3_leaderboard.png" alt="MolOpt-Agent v2 到 v3.1 七方同口径盲测榜单" width="100%">
+</div>
+
+| <img src="./docs/images/v2_v3/v2_vs_v21_collapse_fix.png" alt="v2 崩塌诊断与 v2.1 KL 治本" width="100%"> | <img src="./docs/images/v2_v3/v3_scaling_and_difficulty.png" alt="v3.1 Test-Time Scaling 与按初始难度分桶" width="100%"> |
+|:--:|:--:|
+| **防崩塌治本**：`v2` 在 Step 40 后 SMILES 语法先验崩塌（`76.6% → 32.0%`）；`v2.1` 加 Reverse-KL 锁在 `≤ 0.022`，100 步全程稳守 `75%–87%` | **Test-Time Scaling**：零额外训练成本下，`27B v3.1` 从 `Bo1 → Bo4` 将未见骨架全达标率从 `32.3% → 53.0%`（正常先导区高达 **`75.0%`**） |
+
+> 完整七方数据表、分项约束热力图、帕累托迁移图与典型进化案例详见 **[docs/experiments_v2_v3.md](docs/experiments_v2_v3.md)**（可用 `uv run python scripts/generate_v2_v3_figures.py` 一键重绘全部图表）。
 
 ## 它是怎么工作的
 
@@ -91,45 +108,68 @@ uv run python demo_visualize.py
 - `outputs/demo/qed_sa_pareto.png`
 - `outputs/demo/comparison_3d.html`
 
-### 3. 准备数据集
+### 3. 选择实验配置（`v1` ~ `v3.1` 隔离并存）
+
+仓库通过 `configs/*.yaml` 管理不同阶段的实验，数据目录、权重产物与评测目录完全隔离，互不覆盖；任意单项参数仍可通过命令行直接覆盖：
+
+| 配置 | 基座 | 数据规模与划分 | 核心策略 & 步数 | 工具预算 | 200 题未见骨架结果 |
+|---|---|---|---|---|---|
+| [`configs/v1.yaml`](configs/v1.yaml) | `Qwen3.5-4B` | ZINC-250k 随机 `200 / 30 / 40` | `20` 步 PPO · 恒定 LR `3e-5` | `4` | `15.0%` (40 题教程基线) |
+| [`configs/v2.yaml`](configs/v2.yaml) | `Qwen3.5-4B` | ZINC-250k 全分布 + **Murcko 零泄漏** `3264 / 100 / 200` | `100` 步 PPO · Cosine LR `3e-5`（Step 40 峰值） | `6` | `22.5%` / Reward `+0.528` |
+| [`configs/v2_1.yaml`](configs/v2_1.yaml) | `Qwen3.5-4B` | 复用 `data/v2/`（`filter_cyclic_only` 2,322 含环） | `100` 步 **Reverse-KL `0.02` + 长度归一化** · LR `1.5e-5` | `6` | `17.5%` / Reward **`+0.587`** |
+| [`configs/v3.yaml`](configs/v3.yaml) | `Qwen3.8-27B` | 复用 `data/v2/`（2,322 含环） | `50` 步稳态 RL · KL `0.01` · LR `1.0e-5` | `6` | `32.0%` / Reward `+0.748` |
+| [`configs/v3_1.yaml`](configs/v3_1.yaml) | `Qwen3.8-27B` | 复用 `data/v2/`（2,322 含环） | `40` 步 **GRPO Std 归一化 + 达标锐化** · KL `0.003` | `6` | Bo1 `30.5%` (`+0.793`) · **Bo4 `53.0%` (`+0.884`)** |
+
+### 4. 准备数据集
 
 ```bash
-# 优先从 HuggingFace 下载 ZINC-250k 筛选先导化合物，离线自动回退到内置精选化合物库
-uv run python prepare_data.py --source auto --train-size 200 --dev-size 30 --test-size 40
+# 复现教程 v1（train=200 / dev=30 / test=40 -> data/v1/）
+uv run python prepare_data.py --config configs/v1.yaml
 
-# 或显式使用内置离线精选库
-uv run python prepare_data.py --source curated
+# 构建 v2/v2.1/v3/v3.1 共用的大规模零骨架泄漏数据集（-> data/v2/）
+uv run python prepare_data.py --config configs/v2.yaml
+
+# 可选：覆盖规模或更换数据源（如扩到 5,000 条、使用 GuacaMol / 靶点 CSV / 离线精选库）
+uv run python prepare_data.py --config configs/v2.yaml --train-size 5000
+uv run python prepare_data.py --config configs/v2.yaml --source guacamol
+uv run python prepare_data.py --config configs/v2.yaml --smiles-file path/to/target_leads.csv
+uv run python prepare_data.py --config configs/v1.yaml --source curated
 ```
 
-### 4. 启动 PyTRIO Agentic RL 训练
+### 5. 启动 PyTRIO Agentic RL 训练
 
 ```bash
 # 首次使用前完成认证
 uv run trio login
 uv run swanlab login   # 或在训练命令中传入 --swanlab-mode offline / --no-swanlab
 
-# 5 步快速冒烟测试
-uv run python train.py --steps 5 --batch-size 2 --group-size 4 --max-tool-calls 3 --vis-every 2
+# 5 步快速冒烟测试（基于 v1 配置临时覆盖步数）
+uv run python train.py --config configs/v1.yaml --steps 5 --batch-size 2 --group-size 4 --vis-every 2
 
-# 完整训练示例
-uv run python train.py \
-  --base-model Qwen/Qwen3.5-4B \
-  --steps 40 --batch-size 4 --group-size 6 \
-  --max-tool-calls 4 --loss-fn ppo --clip-low 0.8 --clip-high 1.28
+# 复现任意版本（产物严格隔离至 outputs/v1、outputs/v2_1、outputs/v3、outputs/v3_1）
+uv run python train.py --config configs/v1.yaml
+uv run python train.py --config configs/v2_1.yaml
+uv run python train.py --config configs/v3_1.yaml
 ```
 
-### 5. Base vs RL 统一评测
+### 6. Base vs RL 统一评测与 Test-Time Scaling（`--best-of-k`）
 
 ```bash
-uv run python eval.py --mode text-only --run-name base-text-only
-uv run python eval.py --mode tool-use --run-name base-tool-use
-uv run python eval.py --mode tool-use --model-path "<SAVED_WEIGHTS_PATH>" --run-name molopt-rl \
-  --compare-summaries outputs/eval/base-text-only/summary.json outputs/eval/base-tool-use/summary.json
+# 单次采样评测（Best-of-1）
+uv run python eval.py --config configs/v3_1.yaml --model-path "<V3_1_WEIGHTS_PATH>" --run-name v3_1
+
+# 推理期 Test-Time Scaling（Best-of-4 + RDKit 精确验证选优，自动输出 Best-of-1..4 曲线）
+uv run python eval.py --config configs/v3_1.yaml --model-path "<V3_1_WEIGHTS_PATH>" \
+  --best-of-k 4 --temperature 0.7 --run-name v3_1-bo4 \
+  --compare-summaries outputs/eval_v2/v2-base-tool-use/summary.json \
+    outputs/eval_v2/v2-qwen38-27b-base-tool-use/summary.json \
+    outputs/eval_v3/v3_1/summary.json
 ```
 
-## 完整实战教程
+## 完整教程与进阶报告
 
-详见 [docs/tutorial.md](docs/tutorial.md)（《MolOpt-RL：一杯瑞幸，用 Agentic RL 训练一个药物分子优化 Agent》）：从「药物分子优化为什么天生适合 Agentic RL」讲起，涵盖训推 Pipeline 与分子生命周期 5 步拆解、同一批未见测试分子的 Before/After 实测对照、MCS 对齐 2D 进化条与 3D 构象可视化、ZINC-250k 数据筛选、阻断 Reward Hacking 的四道防线、20 步 PPO 配置与 PyTRIO 真实账单拆解，以及可一键复现的训练命令与后续探索方向。
+- **入门实战教程（v1）**：[docs/tutorial.md](docs/tutorial.md)（《MolOpt-RL：一杯瑞幸，用 Agentic RL 训练一个药物分子优化 Agent》）——涵盖训推 Pipeline、分子生命周期拆解、MCS 对齐 2D/3D 可视化、防作弊奖励设计、20 步 PPO 与真实账单拆解。
+- **进阶实验报告（v2 → v3.1）**：[docs/experiments_v2_v3.md](docs/experiments_v2_v3.md)——涵盖 ZINC-250k 全分布与 Murcko 零骨架泄漏划分、Step 40 策略崩塌诊断与 Reverse-KL 治本、27B GRPO 窄带优势修复与 Best-of-4 Test-Time Scaling（未见骨架 `53.0%` / 正常先导区 `75.0%`）。
 
 <div align="center">
   <img src="./docs/images/thanks_illustration.png" alt="谢谢你看到这里" width="60%">

@@ -543,3 +543,94 @@ def export_3d_comparison_html(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(html, encoding="utf-8")
     return target
+
+
+def export_3d_docking_complex_html(
+    receptor_pdb_path: str | Path,
+    seed_smiles: str,
+    seed_pose_pdbqt: str,
+    seed_affinity: float | None,
+    opt_smiles: str,
+    opt_pose_pdbqt: str,
+    opt_affinity: float | None,
+    output_path: str | Path,
+    *,
+    target_name: str = "EGFR Kinase (PDB: 1M17)",
+    title: str = "MolOpt-Agent 3D Protein-Ligand Docking Comparison",
+) -> Path:
+    """Export an interactive 3Dmol.js HTML showing real protein pocket + docked Seed vs Optimized poses."""
+    receptor_pdb = Path(receptor_pdb_path).read_text(encoding="utf-8")
+    seed_prof = analyze_molecule(seed_smiles)
+    opt_prof = analyze_molecule(opt_smiles)
+    seed_aff_str = f"{seed_affinity:.2f} kcal/mol" if seed_affinity is not None else "N/A"
+    opt_aff_str = f"{opt_affinity:.2f} kcal/mol" if opt_affinity is not None else "N/A"
+    delta_str = (
+        f"{opt_affinity - seed_affinity:+.2f} kcal/mol"
+        if (seed_affinity is not None and opt_affinity is not None)
+        else "N/A"
+    )
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+  <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }}
+    h1 {{ margin: 0 0 6px 0; font-size: 22px; }}
+    p.sub {{ color: #94a3b8; margin: 0 0 20px 0; font-size: 14px; }}
+    .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1280px; }}
+    .card {{ background: #1e293b; border-radius: 14px; padding: 16px; border: 1px solid #334155; }}
+    .viewer {{ width: 100%; height: 460px; position: relative; border-radius: 10px; overflow: hidden; background: #0b1120; }}
+    .meta {{ margin-top: 12px; font-size: 13px; color: #cbd5e1; line-height: 1.65; }}
+    .good {{ color: #34d399; font-weight: 700; }}
+    code {{ color: #38bdf8; word-break: break-all; }}
+  </style>
+</head>
+<body>
+  <h1>{title}</h1>
+  <p class="sub">Target: <b>{target_name}</b> | Binding Delta: <span class="good">{delta_str}</span> | Drag to rotate, scroll to zoom into the ATP binding pocket.</p>
+  <div class="grid">
+    <div class="card">
+      <h3>Before: Seed Docked Pose ({seed_aff_str})</h3>
+      <div id="viewer-seed" class="viewer"></div>
+      <div class="meta">
+        <b>Vina Affinity:</b> {seed_aff_str} | <b>QED:</b> {seed_prof.qed} | <b>MW:</b> {seed_prof.mw} Da | <b>SA:</b> {seed_prof.sa_score}<br/>
+        <code>{seed_prof.canonical_smiles}</code>
+      </div>
+    </div>
+    <div class="card">
+      <h3>After: RL-Optimized Docked Pose (<span class="good">{opt_aff_str}</span>)</h3>
+      <div id="viewer-opt" class="viewer"></div>
+      <div class="meta">
+        <b>Vina Affinity:</b> <span class="good">{opt_aff_str}</span> | <b>QED:</b> {opt_prof.qed} | <b>MW:</b> {opt_prof.mw} Da | <b>SA:</b> {opt_prof.sa_score}<br/>
+        <code>{opt_prof.canonical_smiles}</code>
+      </div>
+    </div>
+  </div>
+  <script>
+    const receptorPdb = {json.dumps(receptor_pdb)};
+    const seedPose = {json.dumps(seed_pose_pdbqt)};
+    const optPose = {json.dumps(opt_pose_pdbqt)};
+    function initComplex(id, ligandPdbqt, ligColor) {{
+      const v = $3Dmol.createViewer(id, {{ backgroundColor: '#0b1120' }});
+      const rec = v.addModel(receptorPdb, 'pdb');
+      rec.setStyle({{}}, {{ cartoon: {{ color: '#64748b', opacity: 0.78 }} }});
+      const lig = v.addModel(ligandPdbqt, 'pdbqt');
+      lig.setStyle({{}}, {{ stick: {{ radius: 0.22, colorscheme: ligColor }}, sphere: {{ scale: 0.26, colorscheme: ligColor }} }});
+      v.addSurface($3Dmol.SurfaceType.VDW, {{ opacity: 0.18, color: '#94a3b8' }}, {{ model: rec, within: {{ distance: 6.0, sel: {{ model: lig }} }} }});
+      v.zoomTo({{ model: lig }}, 800);
+      v.zoom(0.72);
+      v.render();
+    }}
+    initComplex('viewer-seed', seedPose, 'default');
+    initComplex('viewer-opt', optPose, 'greenCarbon');
+  </script>
+</body>
+</html>
+"""
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(html, encoding="utf-8")
+    return target

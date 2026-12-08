@@ -25,10 +25,32 @@ class MolOptTask:
     logp_max: float = 3.5
     max_sa: float = 3.5
     source: str = "curated"
+    seed_scaffold: str = ""
+    # Optional B1 structure-based 3D docking fields (None for 2D physicochemical tasks)
+    docking_target: str | None = None
+    docking_target_name: str | None = None
+    seed_docking: float | None = None
+    target_docking: float | None = None
+    min_docking_gain: float = 0.5
+    max_mw: float = 500.0
+
+    @property
+    def is_docking_task(self) -> bool:
+        return self.docking_target is not None and self.target_docking is not None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["seed_alerts"] = list(self.seed_alerts)
+        if not self.is_docking_task:
+            for k in (
+                "docking_target",
+                "docking_target_name",
+                "seed_docking",
+                "target_docking",
+                "min_docking_gain",
+                "max_mw",
+            ):
+                data.pop(k, None)
         return data
 
     @classmethod
@@ -47,6 +69,13 @@ class MolOptTask:
             logp_max=float(data.get("logp_max", 3.5)),
             max_sa=float(data.get("max_sa", 3.5)),
             source=str(data.get("source", "curated")),
+            seed_scaffold=str(data.get("seed_scaffold") or ""),
+            docking_target=str(data["docking_target"]) if data.get("docking_target") else None,
+            docking_target_name=str(data["docking_target_name"]) if data.get("docking_target_name") else None,
+            seed_docking=float(data["seed_docking"]) if data.get("seed_docking") is not None else None,
+            target_docking=float(data["target_docking"]) if data.get("target_docking") is not None else None,
+            min_docking_gain=float(data.get("min_docking_gain", 0.5)),
+            max_mw=float(data.get("max_mw", 500.0)),
         )
 
 

@@ -1,0 +1,118 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v4_egfr_4b (Route B1: EGFR 3D Docking + 4B RL)
+# ------------------------------------------------------------------------------
+# 目标：将 Agentic RL 从 2D 理化指标升级为真实靶点 3D 蛋白-配体分子对接优化！
+#   - 真实蛋白靶点：Human EGFR Tyrosine Kinase (PDB: 1M17，Erlotinib ATP 结合口袋)
+#   - 本地仿真工具：RDKit (5ms) + AutoDock Vina 1.2.7 (本地 CPU 3D 对接，0 远端计费)
+#   - 多目标防作弊：3D 结合能 <= -8.2 kcal/mol 且较种子提升 >= 0.6 kcal/mol +
+#                   QED >= 0.65 + MW <= 500 Da (防堆分子量刷 Vina) +
+#                   Sim >= 0.40 + LogP [1.0, 4.5] + SA <= 3.5 + 0 PAINS/Brenk 警示
+#   - 基座与防崩塌：Qwen/Qwen3.5-4B · Reverse-KL (0.015) + 长度归一化 + GRPO Z-score
+#
+# 一键运行：
+#   1) 准备靶点与 Vina（首次运行一次）：
+#      uv run python scripts/setup_docking_target.py
+#   2) 构建 EGFR 零骨架泄漏对接数据集（data/v4_egfr/）：
+#      uv run python prepare_data.py --config configs/v4_egfr_4b.yaml
+#   3) 启动 4B EGFR 3D 对接 RL 训练（outputs/v4_egfr_4b/）：
+#      uv run python train.py --config configs/v4_egfr_4b.yaml
+#   4) 评测 Base vs RL（自动输出 EGFR 3D 蛋白-配体交互 HTML）：
+#      uv run python eval.py --config configs/v4_egfr_4b.yaml --run-name v4-egfr-4b-base
+#      uv run python eval.py --config configs/v4_egfr_4b.yaml --model-path "<PATH>" --run-name v4-egfr-4b
+# ==============================================================================
+
+experiment: v4_egfr_4b
+description: "Route B1: EGFR (1M17) 3D AutoDock Vina docking Agentic RL with Qwen3.5-4B"
+
+data:
+  source: zinc
+  output_dir: data/v4_egfr
+  train_size: 400
+  dev_size: 30
+  test_size: 60
+  max_scan: 40000
+  split_method: scaffold
+  max_per_scaffold: 3
+  stratify_qed: true
+  num_qed_bins: 4
+  exclude_acyclic: true
+  min_seed_qed: 0.45
+  max_seed_qed: 0.78
+  min_heavy: 16
+  max_heavy: 28
+  target_qed: 0.65
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 4.5
+  max_sa: 3.5
+  max_mw: 500.0
+  docking_target: targets/egfr_1m17/target.json
+  target_docking: -8.2
+  min_seed_docking: -7.4
+  max_seed_docking: -5.2
+  min_docking_gain: 0.6
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.5-4B
+  lora_rank: 32
+  train_data: data/v4_egfr/train.jsonl
+  dev_data: data/v4_egfr/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v4_egfr_4b
+  steps: 60
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 12
+  temperature: 0.8
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.24
+  kl_coef: 0.015
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: true
+  adv_std_floor: 0.05
+  adv_clip: 3.0
+  strict_success_bonus: 0.4
+  learning_rate: 1.5e-5
+  lr_schedule: cosine
+  warmup_steps: 4
+  min_lr_ratio: 0.15
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 20
+  eval_limit: 30
+  eval_temperature: 0.2
+  save_every: 20
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 10
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v4-egfr-4b
+  weights_name: v4_egfr_4b
+
+eval:
+  base_model: Qwen/Qwen3.5-4B
+  mode: tool-use
+  test_data: data/v4_egfr/test.jsonl
+  output_dir: outputs/eval_v4_egfr
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 12
+  enable_thinking: false
+  run_name: v4-egfr-4b

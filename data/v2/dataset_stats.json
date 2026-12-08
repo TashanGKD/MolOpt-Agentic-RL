@@ -1,0 +1,59 @@
+{
+  "source": "zinc250k",
+  "split_method": "scaffold",
+  "splits": {
+    "train": {
+      "count": 3264,
+      "unique_scaffolds": 1868,
+      "acyclic_count": 942,
+      "mean_qed": 0.4389,
+      "qed_quantiles": [
+        0.2502,
+        0.3468,
+        0.4394,
+        0.5324,
+        0.6199
+      ],
+      "mean_logp": 3.0859,
+      "mean_sa": 2.9113,
+      "alert_rate": 0.6069
+    },
+    "dev": {
+      "count": 100,
+      "unique_scaffolds": 82,
+      "acyclic_count": 0,
+      "mean_qed": 0.4344,
+      "qed_quantiles": [
+        0.2524,
+        0.3469,
+        0.4319,
+        0.5174,
+        0.6197
+      ],
+      "mean_logp": 3.3808,
+      "mean_sa": 2.8753,
+      "alert_rate": 0.63
+    },
+    "test": {
+      "count": 200,
+      "unique_scaffolds": 158,
+      "acyclic_count": 0,
+      "mean_qed": 0.4505,
+      "qed_quantiles": [
+        0.2595,
+        0.333,
+        0.4667,
+        0.5527,
+        0.6196
+      ],
+      "mean_logp": 3.1344,
+      "mean_sa": 2.9391,
+      "alert_rate": 0.645
+    }
+  },
+  "scaffold_overlap": {
+    "train_dev": 0,
+    "train_test": 0,
+    "dev_test": 0
+  }
+}

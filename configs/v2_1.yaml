@@ -1,0 +1,108 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v2.1 (Anti-Collapse Long-Horizon 4B RL)
+# ------------------------------------------------------------------------------
+# 目标：彻底解决 v2 在 Step 40 后出现的 SMILES 语法遗忘 / 策略崩塌，
+#       在完全相同的 200 题未见 Bemis-Murcko 骨架测试集（data/v2/test.jsonl）上
+#       让 Qwen3.5-4B 稳跑 100 步，冲击反超 Qwen3.8-27B Base（30.0% 5项全达标）。
+#
+# 核心升级（相比 v2）：
+#   1. 冻结基座参考模型 Reverse-KL 惩罚（kl_coef=0.02）：锁死 SMILES 语法与骨架先验；
+#   2. 轨迹长度归一化（length_normalize=per_trajectory）：消除长失败轨迹梯度淹没短成功轨迹；
+#   3. 稳态学习率与裁剪（lr=1.5e-5, warmup=5, cosine->15%, clip_high=1.20）；
+#   4. 训练集对齐含环先导骨架（filter_cyclic_only=true，直接复用 data/v2/ 中 2,322 条含环分子，
+#      与 data/v2/dev.jsonl & data/v2/test.jsonl 100% 同分布、零骨架泄漏、无需重跑数据准备）；
+#   5. 每 20 步及结束时同步保存 sampler_weights + 可续训 state 权重。
+#
+# 一键运行（直接复用已准备好的 data/v2/）：
+#   uv run python train.py --config configs/v2_1.yaml
+#   uv run python eval.py --config configs/v2_1.yaml --model-path "<V2_1_PATH>" \
+#     --compare-summaries outputs/eval_v2/v2-base-tool-use/summary.json \
+#       outputs/eval_v2/v2-step40/summary.json \
+#       outputs/eval_v2/v2-qwen38-27b-base-tool-use/summary.json
+# ==============================================================================
+
+experiment: v2.1
+description: "v2.1 anti-collapse 4B RL (KL=0.02 + length-norm + lr=1.5e-5 + cyclic-only + 100 steps)"
+
+data:
+  source: zinc
+  output_dir: data/v2
+  train_size: 3000
+  dev_size: 100
+  test_size: 200
+  max_scan: 0
+  split_method: scaffold
+  max_per_scaffold: 5
+  stratify_qed: true
+  num_qed_bins: 5
+  min_seed_qed: 0.25
+  max_seed_qed: 0.62
+  min_heavy: 12
+  max_heavy: 38
+  target_qed: 0.80
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 3.5
+  max_sa: 3.5
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.5-4B
+  lora_rank: 32
+  train_data: data/v2/train.jsonl
+  dev_data: data/v2/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v2_1
+  steps: 100
+  batch_size: 6
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 24576
+  max_concurrency: 16
+  temperature: 0.8
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.20
+  kl_coef: 0.02
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: false
+  learning_rate: 1.5e-5
+  lr_schedule: cosine
+  warmup_steps: 5
+  min_lr_ratio: 0.15
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 20
+  eval_limit: 50
+  eval_temperature: 0.2
+  save_every: 20
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 10
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v2.1
+  weights_name: v2_1
+
+eval:
+  base_model: Qwen/Qwen3.5-4B
+  mode: tool-use
+  test_data: data/v2/test.jsonl
+  output_dir: outputs/eval_v2
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 32
+  enable_thinking: false
+  run_name: v2_1

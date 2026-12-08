@@ -341,6 +341,8 @@ git clone https://github.com/Zeyi-Lin/Agentic-RL-RDKit-PyTRIO
 ```text
 PyTRIO for Science/
 ├── pyproject.toml                       # uv 依赖与 pytest 配置
+├── configs/
+│   └── v1.yaml                          # 本篇教程 v1 实验配置（数据、训练、评测一体化）
 ├── prepare_data.py                      # ZINC-250k (HF) / 离线精选库数据切分
 ├── train.py                             # PyTRIO 全异步多轮 Agentic RL (PPO) 训练脚本
 ├── eval.py                              # 固定测试集并发评测（text-only / tool-use）与出图
@@ -349,6 +351,7 @@ PyTRIO for Science/
 │   ├── generate_tutorial_figures.py     # 一键复现榜单、训练曲线与 Before/After 2D 图表
 │   └── generate_extra_figures.py        # 一键复现化学闭环图、PyTRIO 成本图与 3D 构象画廊
 ├── molopt/
+│   ├── config.py                        # YAML/JSON/TOML 实验配置加载与 CLI 覆盖
 │   ├── chemistry.py                     # RDKit 化学引擎（QED/LogP/SA/PAINS/Brenk/Tanimoto/MCS）
 │   ├── tools.py                         # 本地工具后端（evaluate_molecule / compare_molecules）
 │   ├── protocol.py                      # Qwen3.5 XML & JSON 工具解析 + 前缀保持续写模板
@@ -357,13 +360,13 @@ PyTRIO for Science/
 │   ├── training_utils.py                # 完整组 Advantage + Observation-Masked Datum + Micro-Batch
 │   ├── data.py                          # 任务数据结构与 JSONL 读写
 │   └── visualize.py                     # MCS 高亮 2D 进化条、QED-SA 图、3Dmol.js HTML 导出
-├── tests/                               # 8 项核心单测（化学引擎、防作弊奖励、前缀连续性、Mask）
+├── tests/                               # 单元测试（化学引擎、防作弊奖励、前缀连续性、Mask 与配置）
 └── docs/
     ├── tutorial.md                      # 本文
     └── images/                          # 教程全部实测图表与 3D 交互网页
 ```
 
-开启训练：
+开启训练（本篇教程的所有参数已固化在 [`configs/v1.yaml`](../configs/v1.yaml) 中，通过 `--config` 一键复现，且任意 CLI 参数均可覆盖配置项）：
 
 ```bash
 # 0. 安装依赖并登录 PyTRIO 与 SwanLab
@@ -375,30 +378,26 @@ uv run swanlab login    # 可选，离线记录请加 --swanlab-mode offline
 uv run pytest -v
 uv run python demo_visualize.py
 
-# 2. 下载并筛选 ZINC-250k 数据集（train=200 / dev=30 / test=40）
-uv run python prepare_data.py --source auto --train-size 200 --dev-size 30 --test-size 40
+# 2. 按 v1 配置下载并筛选 ZINC-250k 数据集（train=200 / dev=30 / test=40 -> data/v1/）
+uv run python prepare_data.py --config configs/v1.yaml
 
-# 3. 启动 20 步正式 PyTRIO PPO 训练（先想试跑可改 --steps 2 --batch-size 2 --group-size 4）
-uv run python train.py \
-  --base-model Qwen/Qwen3.5-4B --lora-rank 32 \
-  --steps 20 --batch-size 4 --group-size 6 --max-tool-calls 4 \
-  --loss-fn ppo --clip-low 0.8 --clip-high 1.28 --learning-rate 3e-5 \
-  --save-every 10 --vis-every 5 --swanlab-experiment-name molopt-qwen35-4b-ppo-main
+# 3. 启动 v1 的 20 步正式 PyTRIO PPO 训练（先想试跑可追加 --steps 2 --batch-size 2 --group-size 4）
+uv run python train.py --config configs/v1.yaml
 ```
 
 完整复现三组评测与本教程全部配图：
 
 ```bash
 # 1. 基线 A：Base Model 盲猜（Text-Only）
-uv run python eval.py --mode text-only --run-name base-text-only
+uv run python eval.py --config configs/v1.yaml --mode text-only --run-name base-text-only
 
 # 2. 基线 B：Base Model + RDKit 多轮工具（未做 RL）
-uv run python eval.py --mode tool-use --run-name base-tool-use
+uv run python eval.py --config configs/v1.yaml --mode tool-use --run-name base-tool-use
 
-# 3. 训练中期与末期检查点（路径见 outputs/train_main/checkpoints.json）
-uv run python eval.py --mode tool-use --model-path "<STEP10_PATH>" --run-name molopt-rl-step10
-uv run python eval.py --mode tool-use --model-path "<FINAL_PATH>" --run-name molopt-rl-ppo \
-  --compare-summaries outputs/eval/base-text-only/summary.json outputs/eval/base-tool-use/summary.json
+# 3. 训练中期与末期检查点（路径见 outputs/v1/checkpoints.json）
+uv run python eval.py --config configs/v1.yaml --mode tool-use --model-path "<STEP10_PATH>" --run-name molopt-rl-step10
+uv run python eval.py --config configs/v1.yaml --mode tool-use --model-path "<FINAL_PATH>" --run-name molopt-rl-ppo \
+  --compare-summaries outputs/eval_v1/base-text-only/summary.json outputs/eval_v1/base-tool-use/summary.json
 
 # 4. 一键生成本教程全部出版级图表到 docs/images/
 uv run python scripts/generate_tutorial_figures.py
@@ -436,3 +435,5 @@ uv run python scripts/generate_extra_figures.py
 
    - 把基础模型切换为 PyTRIO 已支持的 **`Qwen/Qwen3.8-27B`**（拥有显著更强的有机化学先验与多步规划能力），或在 `Qwen/Qwen3.5-4B:peft:256k` （256k上下文）上开启 `--enable-thinking` 与更长上下文预算，观察强推理基座能把 5 项全达标率推升到怎样的高度。
    - 结合 PyTRIO 的 **多模态输入能力**，把每一轮生成的 2D 结构图、手性高亮图甚至真实核磁/红外光谱直接作为视觉 Observation 喂给模型，迈向真正的 **多模态 AI for Science Agentic RL**。
+
+> **进阶实测更新**：关于方向 1 与方向 3（ZINC-250k 全分布 Murcko 零骨架泄漏划分、长程 RL 防崩塌 Reverse-KL、切换 `Qwen/Qwen3.8-27B` 及 RDKit Verifier Best-of-4 Test-Time Scaling）的完整实测与图表，已单独整理在 **[docs/experiments_v2_v3.md](./experiments_v2_v3.md)**。

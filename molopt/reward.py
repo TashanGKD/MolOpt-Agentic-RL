@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from molopt.chemistry import MoleculeComparison, MoleculeProfile, analyze_molecule, compare_molecules
 from molopt.data import MolOptTask
+from molopt.docking import VinaDockingEngine, get_docking_engine
 
 _ANSWER_TAG_RE = re.compile(r"<answer>\s*(.*?)\s*</answer>", re.DOTALL | re.IGNORECASE)
 _BOXED_RE = re.compile(r"\\boxed\{([^}]+)\}")
@@ -48,6 +49,10 @@ class RewardBreakdown:
     sa_component: float
     alert_component: float
     reason: str
+    docking_score: float | None = None
+    delta_docking: float | None = None
+    ligand_efficiency: float | None = None
+    docking_component: float | None = None
 
 
 def extract_final_smiles(text: str) -> str | None:
@@ -98,7 +103,12 @@ def _upper_bound_gaussian(value: float, ceiling: float, scale: float = 1.5) -> f
     return math.exp(-0.5 * ((value - ceiling) / scale) ** 2)
 
 
-def compute_reward(task: MolOptTask, final_response_text: str) -> RewardBreakdown:
+def compute_reward(
+    task: MolOptTask,
+    final_response_text: str,
+    *,
+    docking_engine: VinaDockingEngine | None = None,
+) -> RewardBreakdown:
     """Compute the verifiable outcome reward for a completed rollout trajectory."""
     extracted = extract_final_smiles(final_response_text)
     if not extracted:
@@ -196,7 +206,122 @@ def compute_reward(task: MolOptTask, final_response_text: str) -> RewardBreakdow
     sa_component = _upper_bound_gaussian(profile.sa_score, task.max_sa, scale=1.5)
     alert_component = max(0.0, 1.0 - 0.5 * len(profile.alerts))
 
-    # 4. Strict multi-objective success check
+    # 4A. Structure-based 3D docking task reward (B1)
+    if task.is_docking_task and task.target_docking is not None:
+        engine = docking_engine or (get_docking_engine(task.docking_target) if task.docking_target else None)
+        if engine is None or profile.canonical_smiles is None:
+            return RewardBreakdown(
+                reward=-0.3,
+                format_valid=True,
+                smiles_valid=True,
+                modified_from_seed=True,
+                strict_success=False,
+                extracted_smiles=extracted,
+                canonical_smiles=profile.canonical_smiles,
+                qed=profile.qed,
+                delta_qed=comp.delta_qed,
+                logp=profile.logp,
+                sa_score=profile.sa_score,
+                tanimoto=comp.tanimoto_similarity,
+                num_alerts=len(profile.alerts),
+                sim_gate=round(sim_gate, 4),
+                qed_component=round(qed_component, 4),
+                logp_component=round(logp_component, 4),
+                sa_component=round(sa_component, 4),
+                alert_component=round(alert_component, 4),
+                reason="docking_engine_unavailable",
+            )
+
+        dock_res = engine.dock_smiles(profile.canonical_smiles)
+        if not dock_res.valid or dock_res.affinity_kcal is None:
+            return RewardBreakdown(
+                reward=-0.3,
+                format_valid=True,
+                smiles_valid=True,
+                modified_from_seed=True,
+                strict_success=False,
+                extracted_smiles=extracted,
+                canonical_smiles=profile.canonical_smiles,
+                qed=profile.qed,
+                delta_qed=comp.delta_qed,
+                logp=profile.logp,
+                sa_score=profile.sa_score,
+                tanimoto=comp.tanimoto_similarity,
+                num_alerts=len(profile.alerts),
+                sim_gate=round(sim_gate, 4),
+                qed_component=round(qed_component, 4),
+                logp_component=round(logp_component, 4),
+                sa_component=round(sa_component, 4),
+                alert_component=round(alert_component, 4),
+                reason=f"docking_failed: {dock_res.error}",
+            )
+
+        affinity = dock_res.affinity_kcal
+        seed_dock = task.seed_docking if task.seed_docking is not None else affinity
+        delta_dock = round(affinity - seed_dock, 3)  # Negative = stronger binding
+        gain = seed_dock - affinity  # Positive = improvement (kcal/mol)
+
+        # Smooth docking score shaping: combines absolute target achievement + gain vs seed
+        needed_gain = max(seed_dock - task.target_docking, task.min_docking_gain, 0.8)
+        dock_abs = _upper_bound_gaussian(affinity, task.target_docking, scale=1.5)
+        dock_gain_norm = max(0.0, min(1.0, gain / needed_gain))
+        docking_component = 0.55 * dock_gain_norm + 0.45 * dock_abs
+        if gain < 0.0:
+            # Penalize binding regressions (weaker affinity than seed)
+            docking_component = max(0.0, docking_component + 0.25 * gain)
+
+        assert profile.mw is not None
+        mw_component = _upper_bound_gaussian(profile.mw, task.max_mw, scale=60.0)
+
+        strict_success = (
+            affinity <= task.target_docking
+            and gain >= task.min_docking_gain
+            and profile.qed >= task.target_qed
+            and comp.tanimoto_similarity >= task.min_tanimoto
+            and task.logp_min <= profile.logp <= task.logp_max
+            and profile.sa_score <= task.max_sa
+            and profile.mw <= task.max_mw
+            and len(profile.alerts) == 0
+        )
+
+        weighted_score = (
+            0.40 * docking_component
+            + 0.20 * qed_component
+            + 0.15 * sa_component
+            + 0.10 * logp_component
+            + 0.10 * alert_component
+            + 0.05 * mw_component
+        )
+        bonus = 0.15 if strict_success else 0.0
+        total_reward = sim_gate * min(1.0, 0.85 * weighted_score + bonus)
+
+        return RewardBreakdown(
+            reward=round(float(total_reward), 6),
+            format_valid=True,
+            smiles_valid=True,
+            modified_from_seed=True,
+            strict_success=strict_success,
+            extracted_smiles=extracted,
+            canonical_smiles=profile.canonical_smiles,
+            qed=profile.qed,
+            delta_qed=comp.delta_qed,
+            logp=profile.logp,
+            sa_score=profile.sa_score,
+            tanimoto=comp.tanimoto_similarity,
+            num_alerts=len(profile.alerts),
+            sim_gate=round(sim_gate, 4),
+            qed_component=round(qed_component, 4),
+            logp_component=round(logp_component, 4),
+            sa_component=round(sa_component, 4),
+            alert_component=round(alert_component, 4),
+            reason="success" if strict_success else "partial_optimization",
+            docking_score=affinity,
+            delta_docking=delta_dock,
+            ligand_efficiency=dock_res.ligand_efficiency,
+            docking_component=round(docking_component, 4),
+        )
+
+    # 4B. Standard 2D physicochemical multi-objective success check (v1-v3.1)
     strict_success = (
         profile.qed >= task.target_qed
         and comp.tanimoto_similarity >= task.min_tanimoto

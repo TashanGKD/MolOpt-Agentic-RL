@@ -153,6 +153,7 @@ class RolloutConfig:
     top_p: float = 0.95
     allow_tools: bool = True
     enable_thinking: bool = False
+    pocket_feedback: bool = False
 
 
 def _decode_sequence_text(sequence: Any, tokenizer: Any) -> str:
@@ -349,6 +350,7 @@ async def run_task_group_rollout(
         max_tool_calls=config.max_tool_calls,
         allow_tools=config.allow_tools,
         enable_thinking=config.enable_thinking,
+        pocket_feedback=config.pocket_feedback,
     )
 
     first_turn_max_tokens = min(
@@ -391,7 +393,11 @@ async def run_task_group_rollout(
             new_logprobs=[0.0] * len(initial_prompt_tokens),
             is_assistant=False,
         )
-        executor = RDKitToolExecutor(task, docking_engine=resolved_engine)
+        executor = RDKitToolExecutor(
+            task,
+            docking_engine=resolved_engine,
+            pocket_feedback=config.pocket_feedback,
+        )
         coro = _continue_single_trajectory(
             traj=traj,
             executor=executor,

@@ -1,0 +1,85 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v4_2_egfr_27b (Route B1: 27B 3D Docking Scaling)
+# ------------------------------------------------------------------------------
+# 目标：将 v3.1 验证成功的 27B GRPO 配方（Z-score 归一化 + 严格达标锐化 + kl=0.003）
+#       与 v4.1/v5 消融验证最优的极简标量 3D 对接协议（pocket_feedback=false,
+#       data/v4_1_egfr 88 题未见骨架）结合，验证模型尺寸 × 3D SBDD RL ×
+#       Test-Time Scaling (Bo4) 的上限，冲击 60%+ 7 项严格全达标！
+#
+# 核心设计（吸收 v3.1 + v4.1 + v5 全部实证结论）：
+#   1. 强基座零冷启动：Qwen/Qwen3.8-27B，复用 data/v4_1_egfr/（286/66/88 零骨架泄漏），
+#      与 4B Base / v4 / v4.1 / v5 保持 100% 同测试集同口径对比；
+#   2. 遵循 v5 Bitter Lesson：保持极简高信噪比标量 Vina 工具返回（pocket_feedback=false），
+#      零上下文税、100% 反馈-奖励同向；
+#   3. 27B 专属 GRPO 超参：40 步、bs=4×G=6、T=0.85（防 27B 组退化）、kl_coef=0.003、
+#      lr=1.5e-5、clip_high=1.28、normalize_adv_std=true (floor=0.05)、strict_success_bonus=0.5。
+# ==============================================================================
+
+experiment: v4.2-egfr-27b
+description: "Route B1 v4.2: Qwen3.8-27B GRPO on clean EGFR (1M17) 3D docking leads (data/v4_1_egfr, 40 steps, kl=0.003, std-norm, strict_bonus=0.5)"
+
+train:
+  base_model: Qwen/Qwen3.8-27B
+  lora_rank: 32
+  train_data: data/v4_1_egfr/train.jsonl
+  dev_data: data/v4_1_egfr/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v4_2_egfr_27b
+  steps: 40
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 12
+  temperature: 0.85
+  top_p: 0.95
+  enable_thinking: false
+  pocket_feedback: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.28
+  kl_coef: 0.003
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: true
+  adv_std_floor: 0.05
+  adv_clip: 3.0
+  strict_success_bonus: 0.5
+  learning_rate: 1.5e-5
+  lr_schedule: cosine
+  warmup_steps: 3
+  min_lr_ratio: 0.20
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 10
+  eval_limit: 40
+  eval_temperature: 0.2
+  save_every: 10
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 5
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v4.2-egfr-27b
+  weights_name: v4_2_egfr_27b
+
+eval:
+  base_model: Qwen/Qwen3.8-27B
+  mode: tool-use
+  test_data: data/v4_1_egfr/test.jsonl
+  output_dir: outputs/eval_v4_2_egfr
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 12
+  enable_thinking: false
+  pocket_feedback: false
+  run_name: v4_2-egfr-27b

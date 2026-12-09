@@ -84,10 +84,36 @@ DOCK_MOLECULE_SCHEMA: dict[str, Any] = {
 }
 
 
-def get_tool_schemas(task: MolOptTask) -> list[dict[str, Any]]:
+DOCK_MOLECULE_POCKET_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "dock_molecule",
+        "description": (
+            "Generate a 3D conformer with RDKit, run AutoDock Vina 3D protein-ligand docking "
+            "into the target protein binding pocket, and analyze 3D residue-level pocket interactions. "
+            "Returns binding affinity (kcal/mol, more negative is stronger), delta docking score vs seed, "
+            "ligand efficiency, `pocket_3d` (H-bond residues, hinge MET769 status, hydrophobic/back-pocket "
+            "subsites, steric clashes, and burial fraction), plus full 2D properties and constraint checks."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "smiles": {
+                    "type": "string",
+                    "description": "Candidate single-fragment SMILES string to dock into the target pocket.",
+                }
+            },
+            "required": ["smiles"],
+        },
+    },
+}
+
+
+def get_tool_schemas(task: MolOptTask, *, pocket_feedback: bool = False) -> list[dict[str, Any]]:
     """Return tool schemas matching the task mode (2D RDKit vs 3D Vina docking)."""
     if task.is_docking_task:
-        return [TOOL_SCHEMAS[0], DOCK_MOLECULE_SCHEMA, TOOL_SCHEMAS[1]]
+        dock_schema = DOCK_MOLECULE_POCKET_SCHEMA if pocket_feedback else DOCK_MOLECULE_SCHEMA
+        return [TOOL_SCHEMAS[0], dock_schema, TOOL_SCHEMAS[1]]
     return list(TOOL_SCHEMAS)
 
 
@@ -106,6 +132,15 @@ Your task is to iteratively modify a starting seed molecule (SMILES) to achieve 
 Workflow rules:
 1. You have `dock_molecule` (runs 3D AutoDock Vina docking AND returns all 2D properties/checks in one call), `evaluate_molecule` (instant 2D check), and `compare_molecules`. The seed's baseline docking score and properties are already provided—do NOT re-dock the unmodified seed; propose your first concrete edit and test it with `dock_molecule` right away.
 2. Keep each turn concise (2-4 sentences) and call at most ONE tool per turn. Improve binding affinity via complementary H-bond donors/acceptors, compact heteroaromatic ring interactions, or rigidifying flexible linkers—do NOT blindly add bulky hydrophobic groups that bloat MW > 500 Da or ruin QED/LogP.
+3. Do NOT copy the seed molecule unchanged, and preserve the core scaffold so Tanimoto similarity stays above the threshold.
+4. Once all docking and drug-likeness targets pass—or immediately when tool budget reaches 0—stop calling tools and output your best canonical SMILES strictly inside `<answer>SMILES</answer>` tags with NO tool call in that turn."""
+
+SYSTEM_PROMPT_DOCKING_POCKET_FEEDBACK = """You are an expert structure-based medicinal chemist optimizing lead compounds against a real protein binding pocket using 3D interaction feedback.
+Your task is to iteratively modify a starting seed molecule (SMILES) to achieve strong 3D binding affinity (AutoDock Vina docking score) while simultaneously satisfying drug-likeness (QED), molecular weight (MW <= 500 Da), lipophilicity (LogP), synthetic accessibility (SA), scaffold similarity (Tanimoto), and zero PAINS/Brenk alerts.
+
+Workflow rules:
+1. You have `dock_molecule` (runs 3D AutoDock Vina docking AND returns `pocket_3d` residue-level 3D interaction feedback plus all 2D properties/checks in one call), `evaluate_molecule` (instant 2D check), and `compare_molecules`. The seed's baseline docking score and properties are already provided—do NOT re-dock the unmodified seed; propose your first concrete edit and test it with `dock_molecule` right away.
+2. Keep each turn concise (2-4 sentences) and call at most ONE tool per turn. Actively use `pocket_3d` diagnostics to guide your next edit: establish a hinge H-bond (e.g., MET769) or polar anchor if missing, occupy vacant back-pocket/hydrophobic subsites with compact groups, relieve any steric clashes, and adjust solvent-front substituents to polish QED/LogP/SA without exceeding MW 500 Da.
 3. Do NOT copy the seed molecule unchanged, and preserve the core scaffold so Tanimoto similarity stays above the threshold.
 4. Once all docking and drug-likeness targets pass—or immediately when tool budget reaches 0—stop calling tools and output your best canonical SMILES strictly inside `<answer>SMILES</answer>` tags with NO tool call in that turn."""
 
@@ -239,13 +274,19 @@ def build_initial_prompt_tokens(
     max_tool_calls: int,
     allow_tools: bool = True,
     enable_thinking: bool = False,
+    pocket_feedback: bool = False,
 ) -> list[int]:
     """Build Turn-0 prompt token IDs using the model's chat template."""
     if allow_tools:
-        system_prompt = SYSTEM_PROMPT_DOCKING_TOOL_USE if task.is_docking_task else SYSTEM_PROMPT_TOOL_USE
+        if task.is_docking_task:
+            system_prompt = (
+                SYSTEM_PROMPT_DOCKING_POCKET_FEEDBACK if pocket_feedback else SYSTEM_PROMPT_DOCKING_TOOL_USE
+            )
+        else:
+            system_prompt = SYSTEM_PROMPT_TOOL_USE
     else:
         system_prompt = SYSTEM_PROMPT_TEXT_ONLY
-    tool_schemas = get_tool_schemas(task) if allow_tools else None
+    tool_schemas = get_tool_schemas(task, pocket_feedback=pocket_feedback) if allow_tools else None
     user_prompt = format_task_user_prompt(task, max_tool_calls=max_tool_calls, allow_tools=allow_tools)
     messages = [
         {"role": "system", "content": system_prompt},

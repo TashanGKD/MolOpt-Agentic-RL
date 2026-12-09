@@ -20,6 +20,7 @@ from molopt.chemistry import (
 )
 from molopt.data import MolOptTask
 from molopt.docking import DockingResult, VinaDockingEngine, get_docking_engine
+from molopt.interactions import PocketInteractionReport, get_pocket_analyzer
 
 
 @dataclass
@@ -37,6 +38,7 @@ class ToolCallRecord:
     observation: str
     latency_ms: float
     docking_result: DockingResult | None = None
+    pocket_report: PocketInteractionReport | None = None
 
 
 @dataclass
@@ -156,9 +158,11 @@ class RDKitToolExecutor:
         task: MolOptTask,
         *,
         docking_engine: VinaDockingEngine | None = None,
+        pocket_feedback: bool = False,
     ) -> None:
         self.task = task
         self.docking_engine = docking_engine
+        self.pocket_feedback = pocket_feedback
         self.stats = ToolStats()
 
     def _resolve_docking_engine(self) -> VinaDockingEngine | None:
@@ -427,6 +431,17 @@ class RDKitToolExecutor:
         dock_res = engine.dock_smiles(profile.canonical_smiles)
         hints = _build_diagnostic_hints(self.task, profile, comparison, docking=dock_res)
 
+        pocket_report: PocketInteractionReport | None = None
+        if self.pocket_feedback and dock_res.valid and dock_res.docked_pdbqt:
+            analyzer = get_pocket_analyzer(engine.target)
+            pocket_report = analyzer.analyze_pose(
+                dock_res.docked_pdbqt,
+                affinity_kcal=dock_res.affinity_kcal,
+                target_docking=self.task.target_docking,
+            )
+            if pocket_report.valid and pocket_report.pocket_hints:
+                hints.extend(pocket_report.pocket_hints)
+
         assert profile.qed is not None and profile.logp is not None and profile.sa_score is not None
         assert profile.mw is not None and comparison.tanimoto_similarity is not None
 
@@ -484,6 +499,8 @@ class RDKitToolExecutor:
             "constraint_checks": checks,
             "diagnostics": hints,
         }
+        if pocket_report is not None and pocket_report.valid:
+            payload["pocket_3d"] = pocket_report.to_tool_dict()
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
         self.stats.success_calls += 1
@@ -502,6 +519,7 @@ class RDKitToolExecutor:
             observation=obs,
             latency_ms=latency_ms,
             docking_result=dock_res,
+            pocket_report=pocket_report,
         )
 
     def _run_compare_molecules(

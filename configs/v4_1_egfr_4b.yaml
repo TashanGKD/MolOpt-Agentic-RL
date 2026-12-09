@@ -1,0 +1,114 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v4_1_egfr_4b (Route B1 v4.1: Clean Lead Distribution)
+# ------------------------------------------------------------------------------
+# 目标：修复 v4 数据筛选偏差（v4 中 71.7% 种子初始 SA>3.5、58.7% 初始 LogP<1.0 且仅 150 条），
+#       从 ZINC-250k 全分布筛出 450+ 条可合成、合理亲脂性的高质量 EGFR 弱结合先导化合物，
+#       并放轻 KL 锚定（0.015 -> 0.005）释放 4B 在 3D 对接上的 7 项全达标上限！
+#
+# 核心改进（相比 v4）：
+#   1. 种子起点纠偏：max_seed_sa=3.6、min_seed_logp=1.0、max_seed_logp=4.5，杜绝不可合成/过亲水死局；
+#   2. 规模翻 3 倍：max_scan=0（ZINC-250k 全量扫描）+ 流式并行 Vina 基线对接，凑满
+#      450 train / 40 dev / 80 test（全部严格零 Murcko 骨架泄漏）；
+#   3. 释放探索力度：kl_coef 0.015 -> 0.005、lr 1.5e-5 -> 1.8e-5、clip_high=1.26、
+#      strict_success_bonus=0.5，支持评测期直接叠加 --best-of-k 4 Test-Time Scaling。
+# ==============================================================================
+
+experiment: v4.1-egfr-4b
+description: "Route B1 v4.1: Clean synthesizable EGFR (1M17) 3D docking leads (SA<=3.6, LogP>=1.0, 450 train) + 4B GRPO (kl=0.005)"
+
+data:
+  source: zinc
+  output_dir: data/v4_1_egfr
+  train_size: 450
+  dev_size: 40
+  test_size: 80
+  max_scan: 0
+  split_method: scaffold
+  max_per_scaffold: 3
+  stratify_qed: true
+  num_qed_bins: 4
+  exclude_acyclic: true
+  min_seed_qed: 0.45
+  max_seed_qed: 0.78
+  min_seed_logp: 1.0
+  max_seed_logp: 4.5
+  max_seed_sa: 3.6
+  min_heavy: 16
+  max_heavy: 28
+  target_qed: 0.65
+  min_tanimoto: 0.40
+  logp_min: 1.0
+  logp_max: 4.5
+  max_sa: 3.5
+  max_mw: 500.0
+  docking_target: targets/egfr_1m17/target.json
+  target_docking: -8.2
+  min_seed_docking: -7.5
+  max_seed_docking: -5.5
+  min_docking_gain: 0.6
+  max_dock_candidates: 3500
+  seed: 42
+
+train:
+  base_model: Qwen/Qwen3.5-4B
+  lora_rank: 32
+  train_data: data/v4_1_egfr/train.jsonl
+  dev_data: data/v4_1_egfr/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v4_1_egfr_4b
+  steps: 60
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 12
+  temperature: 0.8
+  top_p: 0.95
+  enable_thinking: false
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.26
+  kl_coef: 0.005
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: true
+  adv_std_floor: 0.05
+  adv_clip: 3.0
+  strict_success_bonus: 0.5
+  learning_rate: 1.8e-5
+  lr_schedule: cosine
+  warmup_steps: 4
+  min_lr_ratio: 0.15
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 20
+  eval_limit: 40
+  eval_temperature: 0.2
+  save_every: 20
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 10
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v4.1-egfr-4b
+  weights_name: v4_1_egfr_4b
+
+eval:
+  base_model: Qwen/Qwen3.5-4B
+  mode: tool-use
+  test_data: data/v4_1_egfr/test.jsonl
+  output_dir: outputs/eval_v4_1_egfr
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 12
+  enable_thinking: false
+  run_name: v4_1-egfr-4b

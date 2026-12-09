@@ -89,6 +89,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=False,
         help="Match training chat template thinking mode",
     )
+    parser.add_argument(
+        "--pocket-feedback",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable explicit 3D protein-ligand pocket interaction feedback in dock_molecule (v5)",
+    )
     parser.add_argument("--run-name", default="eval-run", help="Name for this evaluation run")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/eval"), help="Output directory")
     parser.add_argument(
@@ -184,6 +190,13 @@ def _serialize_trajectory(
         record["final_docking"] = rb.docking_score if rb else None
         record["delta_docking"] = rb.delta_docking if rb else None
         record["ligand_efficiency"] = rb.ligand_efficiency if rb else None
+        valid_preps = [
+            rec.pocket_report
+            for rec in traj.tool_stats.records
+            if rec.pocket_report is not None and rec.pocket_report.valid
+        ]
+        if valid_preps:
+            record["pocket_3d"] = valid_preps[-1].to_tool_dict()
     if group is not None and len(group) > 1:
         record["best_of_k"] = len(group)
         record["candidate_rewards"] = [round(float(t.reward), 6) for t in group]
@@ -230,6 +243,20 @@ def summarize_eval(trajectories: list[MolOptTrajectory]) -> dict[str, float]:
         les = [rb.ligand_efficiency for rb in dock_rbs if rb.ligand_efficiency is not None]
         if les:
             summary["mean_ligand_efficiency"] = float(np.mean(les))
+    pocket_reports = []
+    for t in trajectories:
+        valid_preps = [
+            rec.pocket_report
+            for rec in t.tool_stats.records
+            if rec.pocket_report is not None and rec.pocket_report.valid
+        ]
+        if valid_preps:
+            pocket_reports.append(valid_preps[-1])
+    if pocket_reports:
+        summary["hinge_hbond_rate"] = float(np.mean([1.0 if p.hinge_hbond else 0.0 for p in pocket_reports]))
+        summary["mean_hbonds"] = float(np.mean([p.num_hbonds for p in pocket_reports]))
+        summary["mean_buried_fraction"] = float(np.mean([p.buried_fraction for p in pocket_reports]))
+        summary["clash_rate"] = float(np.mean([1.0 if p.num_clashes > 0 else 0.0 for p in pocket_reports]))
     return summary
 
 
@@ -264,6 +291,7 @@ async def run_eval(args: argparse.Namespace) -> None:
         top_p=args.top_p,
         allow_tools=(args.mode == "tool-use"),
         enable_thinking=args.enable_thinking,
+        pocket_feedback=args.pocket_feedback,
     )
 
     semaphore = asyncio.Semaphore(args.max_concurrency)
@@ -315,6 +343,7 @@ async def run_eval(args: argparse.Namespace) -> None:
         "temperature": args.temperature,
         "max_tool_calls": args.max_tool_calls if args.mode == "tool-use" else 0,
         "max_trajectory_tokens": args.max_trajectory_tokens,
+        "pocket_feedback": args.pocket_feedback,
         "unique_test_scaffolds": unique_scaffolds,
         "metrics": summary,
     }

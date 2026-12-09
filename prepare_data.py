@@ -189,14 +189,14 @@ def _passes_seed_filter(
 
 
 def _screen_smiles_chunk(
-    args: tuple[list[str], float, float, int, int],
+    args: tuple[list[str], float, float, int, int, float | None, float | None, float | None],
 ) -> list[dict[str, Any]]:
     """Fast 2-stage RDKit filter on a chunk of SMILES (safe for ProcessPoolExecutor).
 
-    Stage 1 checks syntax, sanitization, heavy-atom bounds, and QED first so
-    out-of-range molecules skip expensive SA Score / PAINS / Murcko calculations.
+    Stage 1 checks syntax, sanitization, heavy-atom bounds, QED, and optional LogP/SA
+    bounds so out-of-range molecules skip expensive PAINS / Murcko / docking calculations.
     """
-    chunk, min_qed, max_qed, min_heavy, max_heavy = args
+    chunk, min_qed, max_qed, min_heavy, max_heavy, min_seed_logp, max_seed_logp, max_seed_sa = args
     results: list[dict[str, Any]] = []
     for raw_smiles in chunk:
         mol, err = parse_mol(raw_smiles)
@@ -209,9 +209,17 @@ def _screen_smiles_chunk(
         if not (min_qed <= qed_val <= max_qed):
             continue
 
-        canonical = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
         logp_val = round(float(Crippen.MolLogP(mol)), 4)
+        if min_seed_logp is not None and logp_val < min_seed_logp:
+            continue
+        if max_seed_logp is not None and logp_val > max_seed_logp:
+            continue
+
         sa_val = round(compute_sa_score(mol), 4)
+        if max_seed_sa is not None and sa_val > max_seed_sa:
+            continue
+
+        canonical = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
         mw_val = round(float(Descriptors.MolWt(mol)), 2)
         alerts = tuple(check_structural_alerts(mol))
         scaffold = get_murcko_scaffold(mol)
@@ -242,6 +250,9 @@ def _build_tasks_from_smiles(
     logp_min: float,
     logp_max: float,
     max_sa: float,
+    min_seed_logp: float | None = None,
+    max_seed_logp: float | None = None,
+    max_seed_sa: float | None = None,
     workers: int = 1,
     show_progress: bool = False,
 ) -> list[MolOptTask]:
@@ -256,7 +267,16 @@ def _build_tasks_from_smiles(
     if use_mp:
         chunk_size = max(250, min(1500, len(smiles_list) // (workers * 4) + 1))
         chunks = [
-            (smiles_list[i : i + chunk_size], min_qed, max_qed, min_heavy, max_heavy)
+            (
+                smiles_list[i : i + chunk_size],
+                min_qed,
+                max_qed,
+                min_heavy,
+                max_heavy,
+                min_seed_logp,
+                max_seed_logp,
+                max_seed_sa,
+            )
             for i in range(0, len(smiles_list), chunk_size)
         ]
         with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -278,12 +298,20 @@ def _build_tasks_from_smiles(
         for raw_smiles in iterator_raw:
             buf.append(raw_smiles)
             if len(buf) >= chunk_size:
-                records.extend(_screen_smiles_chunk((buf, min_qed, max_qed, min_heavy, max_heavy)))
+                records.extend(
+                    _screen_smiles_chunk(
+                        (buf, min_qed, max_qed, min_heavy, max_heavy, min_seed_logp, max_seed_logp, max_seed_sa)
+                    )
+                )
                 buf.clear()
                 if max_count is not None and len(records) >= max_count:
                     break
         if buf and (max_count is None or len(records) < max_count):
-            records.extend(_screen_smiles_chunk((buf, min_qed, max_qed, min_heavy, max_heavy)))
+            records.extend(
+                _screen_smiles_chunk(
+                    (buf, min_qed, max_qed, min_heavy, max_heavy, min_seed_logp, max_seed_logp, max_seed_sa)
+                )
+            )
 
     tasks: list[MolOptTask] = []
     seen_canonical: set[str] = set()
@@ -625,68 +653,87 @@ def _attach_baseline_docking(
     min_docking_gain: float,
     max_mw: float,
     needed_count: int,
+    max_dock_candidates: int,
     workers: int,
 ) -> list[MolOptTask]:
-    """Run parallel AutoDock Vina baseline docking and filter leads with binding headroom."""
+    """Run streaming parallel AutoDock Vina baseline docking until `needed_count` (+15% buffer) leads match."""
     target_cfg = DockingTargetConfig.from_json(docking_target_path)
     target_label = target_cfg.description or target_cfg.name
-    # Over-sample ~2.2x candidates to account for affinity range filtering
-    scan_limit = min(len(candidates), max(int(needed_count * 2.5), needed_count + 100))
-    to_dock = candidates[:scan_limit]
-    work_items = [(t.seed_smiles, docking_target_path) for t in to_dock]
+    goal_hits = int(round(needed_count * 1.15))
+    scan_limit = min(len(candidates), max(max_dock_candidates, goal_hits))
+    batch_size = max(workers * 16, 128)
 
     print(
-        f"Running baseline AutoDock Vina docking into {target_cfg.name} "
-        f"on {len(to_dock)} candidates (workers={workers}, target_range=[{min_seed_docking:.1f}, {max_seed_docking:.1f}] kcal/mol)..."
+        f"Streaming baseline AutoDock Vina docking into {target_cfg.name} "
+        f"(goal={goal_hits} hits, max_dock={scan_limit}, workers={workers}, "
+        f"range=[{min_seed_docking:.1f}, {max_seed_docking:.1f}] kcal/mol)..."
     )
-    scores: dict[str, float] = {}
-    if workers > 1 and len(work_items) > 4:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            for smi, aff in tqdm(
-                pool.map(_dock_smiles_worker, work_items),
-                total=len(work_items),
-                desc=f"Docking seeds ({target_cfg.name})",
-                unit="mol",
-            ):
-                if aff is not None:
-                    scores[smi] = aff
-    else:
-        for item in tqdm(work_items, desc=f"Docking seeds ({target_cfg.name})", unit="mol"):
-            smi, aff = _dock_smiles_worker(item)
-            if aff is not None:
-                scores[smi] = aff
 
     docked_tasks: list[MolOptTask] = []
-    for t in to_dock:
-        aff = scores.get(t.seed_smiles)
-        if aff is None:
-            continue
-        if not (min_seed_docking <= aff <= max_seed_docking):
-            continue
-        docked_tasks.append(
-            MolOptTask(
-                task_id=t.task_id,
-                seed_smiles=t.seed_smiles,
-                seed_qed=t.seed_qed,
-                seed_logp=t.seed_logp,
-                seed_sa=t.seed_sa,
-                seed_mw=t.seed_mw,
-                seed_alerts=t.seed_alerts,
-                target_qed=t.target_qed,
-                min_tanimoto=t.min_tanimoto,
-                logp_min=t.logp_min,
-                logp_max=t.logp_max,
-                max_sa=t.max_sa,
-                source=t.source,
-                seed_scaffold=t.seed_scaffold,
-                docking_target=docking_target_path,
-                docking_target_name=target_label,
-                seed_docking=aff,
-                target_docking=target_docking,
-                min_docking_gain=min_docking_gain,
-                max_mw=max_mw,
+    docked_total = 0
+
+    def _collect_batch(batch: list[MolOptTask], results: Iterable[tuple[str, float | None]]) -> None:
+        scores = {smi: aff for smi, aff in results if aff is not None}
+        for t in batch:
+            aff = scores.get(t.seed_smiles)
+            if aff is None:
+                continue
+            if not (min_seed_docking <= aff <= max_seed_docking):
+                continue
+            docked_tasks.append(
+                MolOptTask(
+                    task_id=t.task_id,
+                    seed_smiles=t.seed_smiles,
+                    seed_qed=t.seed_qed,
+                    seed_logp=t.seed_logp,
+                    seed_sa=t.seed_sa,
+                    seed_mw=t.seed_mw,
+                    seed_alerts=t.seed_alerts,
+                    target_qed=t.target_qed,
+                    min_tanimoto=t.min_tanimoto,
+                    logp_min=t.logp_min,
+                    logp_max=t.logp_max,
+                    max_sa=t.max_sa,
+                    source=t.source,
+                    seed_scaffold=t.seed_scaffold,
+                    docking_target=docking_target_path,
+                    docking_target_name=target_label,
+                    seed_docking=aff,
+                    target_docking=target_docking,
+                    min_docking_gain=min_docking_gain,
+                    max_mw=max_mw,
+                )
             )
-        )
+
+    pbar = tqdm(total=goal_hits, desc=f"Matched seeds ({target_cfg.name})", unit="hit")
+    try:
+        pool_ctx = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
+        try:
+            for offset in range(0, scan_limit, batch_size):
+                if len(docked_tasks) >= goal_hits:
+                    break
+                batch = candidates[offset : min(offset + batch_size, scan_limit)]
+                work_items = [(t.seed_smiles, docking_target_path) for t in batch]
+                before = len(docked_tasks)
+                if pool_ctx is not None and len(work_items) > 4:
+                    batch_res = list(pool_ctx.map(_dock_smiles_worker, work_items))
+                else:
+                    batch_res = [_dock_smiles_worker(item) for item in work_items]
+                docked_total += len(batch)
+                _collect_batch(batch, batch_res)
+                gained = len(docked_tasks) - before
+                pbar.update(min(gained, max(0, goal_hits - pbar.n)))
+                pbar.set_postfix(docked=docked_total, hit_rate=f"{len(docked_tasks)/max(docked_total,1):.0%}")
+        finally:
+            if pool_ctx is not None:
+                pool_ctx.shutdown(wait=True)
+    finally:
+        pbar.close()
+
+    print(
+        f"Baseline docking finished: {len(docked_tasks)} matched / {docked_total} docked "
+        f"({len(docked_tasks)/max(docked_total,1):.1%} hit rate)."
+    )
     return docked_tasks
 
 
@@ -752,6 +799,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--min-seed-qed", type=float, default=0.25, help="Minimum seed QED.")
     parser.add_argument("--max-seed-qed", type=float, default=0.62, help="Maximum seed QED (ensures headroom).")
+    parser.add_argument("--min-seed-logp", type=float, default=None, help="Optional minimum seed LogP pre-filter.")
+    parser.add_argument("--max-seed-logp", type=float, default=None, help="Optional maximum seed LogP pre-filter.")
+    parser.add_argument("--max-seed-sa", type=float, default=None, help="Optional maximum seed SA Score pre-filter.")
     parser.add_argument("--min-heavy", type=int, default=12, help="Minimum heavy atom count.")
     parser.add_argument("--max-heavy", type=int, default=38, help="Maximum heavy atom count.")
     parser.add_argument("--target-qed", type=float, default=0.80, help="Optimization target QED.")
@@ -774,6 +824,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--min-seed-docking", type=float, default=-7.4, help="Strongest allowed seed docking score (ensures headroom).")
     parser.add_argument("--max-seed-docking", type=float, default=-5.0, help="Weakest allowed seed docking score (ensures pocket fit).")
     parser.add_argument("--min-docking-gain", type=float, default=0.6, help="Minimum required binding improvement vs seed (kcal/mol).")
+    parser.add_argument("--max-dock-candidates", type=int, default=3500, help="Max pre-filtered candidates to dock during baseline preparation.")
     parser.add_argument("--max-mw", type=float, default=500.0, help="Lipinski molecular weight ceiling (Da) to prevent MW hacking.")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for sampling and splitting.")
     return parse_args_with_config(parser, section="data", argv=argv)
@@ -829,6 +880,9 @@ def main() -> None:
         logp_min=args.logp_min,
         logp_max=args.logp_max,
         max_sa=args.max_sa,
+        min_seed_logp=args.min_seed_logp,
+        max_seed_logp=args.max_seed_logp,
+        max_seed_sa=args.max_seed_sa,
         workers=max(1, args.workers),
         show_progress=True,
     )
@@ -850,7 +904,7 @@ def main() -> None:
     if args.docking_target:
         pre_dock_pool = select_diverse_pool(
             all_filtered,
-            target_count=max(int(round(total_needed * 2.5)), total_needed + 100),
+            target_count=max(args.max_dock_candidates, int(round(total_needed * 3.0))),
             max_per_scaffold=args.max_per_scaffold,
             stratify_qed=args.stratify_qed,
             num_qed_bins=args.num_qed_bins,
@@ -865,6 +919,7 @@ def main() -> None:
             min_docking_gain=args.min_docking_gain,
             max_mw=args.max_mw,
             needed_count=total_needed,
+            max_dock_candidates=args.max_dock_candidates,
             workers=max(1, args.workers),
         )
         if not tasks:

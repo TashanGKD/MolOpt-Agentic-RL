@@ -1,0 +1,84 @@
+# ==============================================================================
+# MolOpt-Agent Experiment Config: v5_egfr_pocket_4b (3D Pocket Feedback Ablation)
+# ------------------------------------------------------------------------------
+# 目标：与 v4.1 做严格控制变量消融实验——复用同一份干净 EGFR 1M17 数据集
+#      (data/v4_1_egfr: 286 train / 66 dev / 88 test 零骨架泄漏)、同一基座
+#      (Qwen/Qwen3.5-4B) 与完全一致的 60 步 GRPO 超参，仅开启
+#      `pocket_feedback: true`（在 dock_molecule 中返回显式 3D 残基相互作用诊断：
+#      铰链区 MET769 氢键、疏水夹层、背袋亚位点、立体碰撞与口袋埋藏度）。
+#
+# 严格控制变量对照（v4.1 vs v5）：
+#   - 相同数据：data/v4_1_egfr/{train,dev,test}.jsonl（零额外数据准备）
+#   - 相同奖励：同一套 7 项防 MW 作弊可验证奖励函数（100% 同口径对比）
+#   - 相同超参：60 steps, bs=4, G=6, max_tool_calls=6, lr=1.8e-5, kl_coef=0.005
+#   - 唯一变量：pocket_feedback: false (v4.1 标量分) -> true (v5 3D 残基诊断)
+# ==============================================================================
+
+experiment: v5-egfr-pocket-4b
+description: "v5 3D Pocket Feedback Ablation: identical to v4.1 (4B, data/v4_1_egfr, kl=0.005) + explicit EGFR 1M17 3D residue interaction diagnosis (MET769 hinge H-bond, subsites, clashes)"
+
+train:
+  base_model: Qwen/Qwen3.5-4B
+  lora_rank: 32
+  train_data: data/v4_1_egfr/train.jsonl
+  dev_data: data/v4_1_egfr/dev.jsonl
+  filter_cyclic_only: true
+  output_dir: outputs/v5_egfr_pocket_4b
+  steps: 60
+  batch_size: 4
+  group_size: 6
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  max_padded_tokens_per_micro_batch: 16384
+  max_concurrency: 12
+  temperature: 0.8
+  top_p: 0.95
+  enable_thinking: false
+  pocket_feedback: true
+  loss_fn: ppo
+  clip_low: 0.8
+  clip_high: 1.26
+  kl_coef: 0.005
+  kl_clip: 10.0
+  length_normalize: per_trajectory
+  normalize_adv_std: true
+  adv_std_floor: 0.05
+  adv_clip: 3.0
+  strict_success_bonus: 0.5
+  learning_rate: 1.8e-5
+  lr_schedule: cosine
+  warmup_steps: 4
+  min_lr_ratio: 0.15
+  shuffle_epochs: true
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip_norm: 1.0
+  seed: 42
+  eval_every: 20
+  eval_limit: 40
+  eval_temperature: 0.2
+  save_every: 20
+  save_state_every: 20
+  save_final_state: true
+  vis_every: 10
+  swanlab: true
+  swanlab_mode: online
+  swanlab_project: pytrio-molopt-agent
+  swanlab_experiment_name: v5-egfr-pocket-4b
+  weights_name: v5_egfr_pocket_4b
+
+eval:
+  base_model: Qwen/Qwen3.5-4B
+  mode: tool-use
+  test_data: data/v4_1_egfr/test.jsonl
+  output_dir: outputs/eval_v5_egfr
+  max_tool_calls: 6
+  max_tokens_per_turn: 768
+  max_trajectory_tokens: 8192
+  temperature: 0.2
+  top_p: 0.95
+  max_concurrency: 12
+  enable_thinking: false
+  pocket_feedback: true
+  run_name: v5-egfr-pocket-4b

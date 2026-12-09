@@ -41,7 +41,7 @@ import pytrio as trio
 import swanlab
 from tqdm import tqdm
 
-from molopt.config import parse_args_with_config
+from molopt.config import load_experiment_config, parse_args_with_config
 from molopt.data import MolOptTask, load_tasks_jsonl
 from molopt.protocol import ContinuationTemplate, derive_continuation_template
 from molopt.rollout import MolOptTrajectory, RolloutConfig, run_task_group_rollout
@@ -80,6 +80,7 @@ class TrainConfig:
     temperature: float
     top_p: float
     enable_thinking: bool
+    pocket_feedback: bool
     loss_fn: str
     clip_low: float
     clip_high: float
@@ -111,6 +112,7 @@ class TrainConfig:
     swanlab_mode: str
     swanlab_project: str
     swanlab_experiment_name: str
+    swanlab_description: str
     weights_name: str
 
 
@@ -235,6 +237,12 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
         help="Enable Qwen3/3.5 <think> blocks in chat template (default: False for compact trajectories)",
     )
     parser.add_argument(
+        "--pocket-feedback",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable explicit 3D protein-ligand pocket interaction feedback (hinge H-bond, subsites, clashes) in dock_molecule (v5)",
+    )
+    parser.add_argument(
         "--loss-fn",
         choices=("ppo", "importance_sampling"),
         default="ppo",
@@ -354,11 +362,29 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
         help="SwanLab experiment name",
     )
     parser.add_argument(
+        "--swanlab-description",
+        default=None,
+        help="Optional SwanLab run description (defaults to top-level `description` in --config or auto-summary)",
+    )
+    parser.add_argument(
         "--weights-name",
         default=None,
         help="Final saved LoRA sampler weights name (defaults to swanlab-experiment-name)",
     )
     args = parse_args_with_config(parser, section="train", argv=argv)
+
+    swanlab_description = args.swanlab_description
+    if not swanlab_description and args.config is not None:
+        raw_cfg = load_experiment_config(args.config)
+        top_desc = raw_cfg.get("description")
+        if isinstance(top_desc, str) and top_desc.strip():
+            swanlab_description = top_desc.strip()
+    if not swanlab_description:
+        swanlab_description = (
+            f"{args.base_model} | {args.loss_fn} | steps={args.steps}, "
+            f"bs={args.batch_size}x{args.group_size}, tools={args.max_tool_calls}, "
+            f"lr={args.learning_rate:.1e}, kl={args.kl_coef}"
+        )
 
     return TrainConfig(
         config_path=args.config,
@@ -380,6 +406,7 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
         temperature=args.temperature,
         top_p=args.top_p,
         enable_thinking=args.enable_thinking,
+        pocket_feedback=args.pocket_feedback,
         loss_fn=args.loss_fn,
         clip_low=args.clip_low,
         clip_high=args.clip_high,
@@ -411,6 +438,7 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
         swanlab_mode=args.swanlab_mode,
         swanlab_project=args.swanlab_project,
         swanlab_experiment_name=args.swanlab_experiment_name,
+        swanlab_description=swanlab_description,
         weights_name=args.weights_name or args.swanlab_experiment_name,
     )
 
@@ -475,6 +503,20 @@ def _summarize_step_trajectories(trajectories: list[MolOptTrajectory]) -> dict[s
             les = [rb.ligand_efficiency for rb in dock_rbs if rb.ligand_efficiency is not None]
             if les:
                 metrics["docking/mean_ligand_efficiency"] = float(np.mean(les))
+        pocket_reports = []
+        for t in trajectories:
+            valid_preps = [
+                rec.pocket_report
+                for rec in t.tool_stats.records
+                if rec.pocket_report is not None and rec.pocket_report.valid
+            ]
+            if valid_preps:
+                pocket_reports.append(valid_preps[-1])
+        if pocket_reports:
+            metrics["docking/hinge_hbond_rate"] = float(np.mean([1.0 if p.hinge_hbond else 0.0 for p in pocket_reports]))
+            metrics["docking/mean_hbonds"] = float(np.mean([p.num_hbonds for p in pocket_reports]))
+            metrics["docking/mean_buried_fraction"] = float(np.mean([p.buried_fraction for p in pocket_reports]))
+            metrics["docking/clash_rate"] = float(np.mean([1.0 if p.num_clashes > 0 else 0.0 for p in pocket_reports]))
     return metrics
 
 
@@ -496,6 +538,7 @@ async def _run_dev_evaluation(
         top_p=config.top_p,
         allow_tools=True,
         enable_thinking=config.enable_thinking,
+        pocket_feedback=config.pocket_feedback,
     )
     t0 = time.perf_counter()
     coros = [
@@ -530,6 +573,8 @@ async def _run_dev_evaluation(
         out["dev/mean_docking_kcal"] = raw["docking/mean_affinity_kcal"]
     if "docking/mean_delta_affinity_kcal" in raw:
         out["dev/mean_delta_docking_kcal"] = raw["docking/mean_delta_affinity_kcal"]
+    if "docking/hinge_hbond_rate" in raw:
+        out["dev/hinge_hbond_rate"] = raw["docking/hinge_hbond_rate"]
     return out
 
 
@@ -611,6 +656,7 @@ async def train(config: TrainConfig) -> None:
         top_p=config.top_p,
         allow_tools=True,
         enable_thinking=config.enable_thinking,
+        pocket_feedback=config.pocket_feedback,
     )
     loss_fn_config = (
         {"clip_low_threshold": config.clip_low, "clip_high_threshold": config.clip_high}
@@ -623,6 +669,7 @@ async def train(config: TrainConfig) -> None:
         swanlab_run = swanlab.init(
             project=config.swanlab_project,
             experiment_name=config.swanlab_experiment_name,
+            description=config.swanlab_description,
             mode=config.swanlab_mode,
             config={
                 "config_path": str(config.config_path) if config.config_path else None,
@@ -654,6 +701,7 @@ async def train(config: TrainConfig) -> None:
                 "shuffle_epochs": config.shuffle_epochs,
                 "temperature": config.temperature,
                 "enable_thinking": config.enable_thinking,
+                "pocket_feedback": config.pocket_feedback,
                 "train_data": str(config.train_data),
                 "dataset_size": len(train_tasks),
                 "dev_size": len(dev_tasks),

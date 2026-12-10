@@ -1,9 +1,10 @@
 """Prepare train / dev / test datasets for MolOpt-Agent.
 
 Supports four sources:
-1. `--source zinc` (default in `auto` when HuggingFace is reachable):
-   Downloads ZINC-250k (`edmanft/zinc250k` or `yairschiff/zinc250k`), scans across
-   the full distribution (default `--max-scan 0` = all rows), filters for genuine
+1. `--source zinc` (default in `auto` when ModelScope or HuggingFace is reachable):
+   Downloads ZINC-250k (prefers the verbatim ModelScope mirror `testUser/zinc250k`
+   and automatically falls back to HuggingFace `edmanft/zinc250k` / `yairschiff/zinc250k`),
+   scans across the full distribution (default `--max-scan 0` = all rows), filters for genuine
    lead-optimization seeds with optimization headroom, optionally applies QED
    stratification and per-scaffold diversity caps, and splits into train / dev / test.
 2. `--source guacamol`:
@@ -43,6 +44,7 @@ import csv
 import json
 import os
 import random
+import urllib.request
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -65,6 +67,8 @@ from molopt.config import parse_args_with_config
 from molopt.data import MolOptTask, save_tasks_jsonl
 from molopt.docking import DockingTargetConfig, VinaDockingEngine
 
+DEFAULT_MS_ZINC_DATASET = "testUser/zinc250k"
+DEFAULT_MS_ZINC_FILE = "zinc250k_selfies.csv"
 DEFAULT_ZINC_DATASETS: tuple[str, ...] = ("edmanft/zinc250k", "yairschiff/zinc250k")
 DEFAULT_GUACAMOL_DATASETS: tuple[str, ...] = ("alxfgh/guacamol", "MolGen/GuacaMol")
 _SMILES_COLUMN_CANDIDATES: tuple[str, ...] = (
@@ -572,6 +576,57 @@ def compute_dataset_stats(
     }
 
 
+def _extract_shuffled_smiles(ds: Any, dataset_label: str, max_scan: int, seed: int) -> list[str]:
+    smiles_col = next((c for c in _SMILES_COLUMN_CANDIDATES if c in ds.column_names), None)
+    if smiles_col is None:
+        raise ValueError(f"Could not find SMILES column in {dataset_label}; columns={ds.column_names}")
+
+    ds = ds.shuffle(seed=seed)
+    limit = len(ds) if max_scan <= 0 else min(len(ds), max_scan)
+    if limit < len(ds):
+        ds = ds.select(range(limit))
+    # Fast bulk column extraction (orders of magnitude faster than row-by-row indexing)
+    return [str(s).strip() for s in ds[smiles_col] if s]
+
+
+def _load_modelscope_zinc_smiles(
+    max_scan: int,
+    seed: int,
+    *,
+    dataset_id: str = DEFAULT_MS_ZINC_DATASET,
+    filename: str = DEFAULT_MS_ZINC_FILE,
+) -> tuple[list[str], str]:
+    """Download the verbatim ZINC-250k CSV mirror from ModelScope (cached locally, no extra SDK required)."""
+    from datasets import load_dataset
+
+    cache_root = Path(os.environ.get("MOLOPT_CACHE_DIR") or (Path.home() / ".cache" / "molopt"))
+    cache_path = cache_root / "datasets" / dataset_id.replace("/", "__") / filename
+    if not cache_path.is_file() or cache_path.stat().st_size == 0:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://modelscope.cn/datasets/{dataset_id}/resolve/master/{filename}"
+        tmp_path = cache_path.with_suffix(cache_path.suffix + ".part")
+        req = urllib.request.Request(url, headers={"User-Agent": "molopt-agent/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp, tmp_path.open("wb") as out_fh:
+                total_bytes = int(resp.headers.get("Content-Length") or 0) or None
+                with tqdm(total=total_bytes, unit="B", unit_scale=True, desc=f"Downloading {filename}") as pbar:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out_fh.write(chunk)
+                        pbar.update(len(chunk))
+            os.replace(tmp_path, cache_path)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            raise
+
+    label = f"modelscope:{dataset_id}"
+    ds = load_dataset("csv", data_files=str(cache_path), split="train")
+    return _extract_shuffled_smiles(ds, label, max_scan=max_scan, seed=seed), label
+
+
 def _load_hf_smiles(dataset_candidates: tuple[str, ...], max_scan: int, seed: int) -> tuple[list[str], str]:
     from datasets import load_dataset
 
@@ -579,21 +634,7 @@ def _load_hf_smiles(dataset_candidates: tuple[str, ...], max_scan: int, seed: in
     for hf_dataset in dataset_candidates:
         try:
             ds = load_dataset(hf_dataset, split="train")
-            smiles_col = None
-            for candidate in _SMILES_COLUMN_CANDIDATES:
-                if candidate in ds.column_names:
-                    smiles_col = candidate
-                    break
-            if smiles_col is None:
-                raise ValueError(f"Could not find SMILES column in {hf_dataset}; columns={ds.column_names}")
-
-            ds = ds.shuffle(seed=seed)
-            limit = len(ds) if max_scan <= 0 else min(len(ds), max_scan)
-            if limit < len(ds):
-                ds = ds.select(range(limit))
-            # Fast bulk column extraction (orders of magnitude faster than row-by-row indexing)
-            raw_col = ds[smiles_col]
-            return [str(s).strip() for s in raw_col if s], hf_dataset
+            return _extract_shuffled_smiles(ds, hf_dataset, max_scan=max_scan, seed=seed), hf_dataset
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
             continue
@@ -749,7 +790,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--source",
         choices=("auto", "zinc", "guacamol", "curated"),
         default="auto",
-        help="'auto' tries ZINC-250k on HuggingFace and falls back to curated offline seeds.",
+        help="'auto' tries ZINC-250k on ModelScope, then HuggingFace, and falls back to curated offline seeds.",
     )
     parser.add_argument(
         "--hf-dataset",
@@ -843,17 +884,30 @@ def main() -> None:
         print(f"Loaded {len(smiles_pool)} raw SMILES from {args.smiles_file}")
     elif args.source in ("auto", "zinc"):
         candidates = (args.hf_dataset,) if args.hf_dataset else DEFAULT_ZINC_DATASETS
-        try:
-            print(f"Loading ZINC-250k from HuggingFace ({candidates[0]})...")
-            smiles_pool, used_ds = _load_hf_smiles(candidates, max_scan=args.max_scan, seed=args.seed)
-            source_name = "zinc250k"
-            print(f"Loaded {len(smiles_pool)} raw SMILES from {used_ds} (max_scan={args.max_scan})")
-        except Exception as exc:  # noqa: BLE001
-            if args.source == "zinc":
-                raise
-            print(f"HuggingFace ZINC download unavailable ({exc}); falling back to curated offline seed library.")
-            smiles_pool = list(CURATED_SEED_SMILES)
-            source_name = "curated"
+        loaded = False
+        last_exc: Exception | None = None
+        if not args.hf_dataset:
+            try:
+                print(f"Loading ZINC-250k from ModelScope ({DEFAULT_MS_ZINC_DATASET})...")
+                smiles_pool, used_ds = _load_modelscope_zinc_smiles(max_scan=args.max_scan, seed=args.seed)
+                source_name = "zinc250k"
+                print(f"Loaded {len(smiles_pool)} raw SMILES from {used_ds} (max_scan={args.max_scan})")
+                loaded = True
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                print(f"ModelScope ZINC download unavailable ({exc}); trying HuggingFace ({candidates[0]})...")
+        if not loaded:
+            try:
+                print(f"Loading ZINC-250k from HuggingFace ({candidates[0]})...")
+                smiles_pool, used_ds = _load_hf_smiles(candidates, max_scan=args.max_scan, seed=args.seed)
+                source_name = "zinc250k"
+                print(f"Loaded {len(smiles_pool)} raw SMILES from {used_ds} (max_scan={args.max_scan})")
+            except Exception as exc:  # noqa: BLE001
+                if args.source == "zinc":
+                    raise exc from last_exc
+                print(f"Remote ZINC download unavailable ({exc}); falling back to curated offline seed library.")
+                smiles_pool = list(CURATED_SEED_SMILES)
+                source_name = "curated"
     elif args.source == "guacamol":
         candidates = (args.hf_dataset,) if args.hf_dataset else DEFAULT_GUACAMOL_DATASETS
         print(f"Loading GuacaMol from HuggingFace ({candidates[0]})...")

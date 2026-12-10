@@ -695,17 +695,951 @@ def generate_3d_studio_gallery() -> None:
     img.save(OUT_DIR / "conformer_3d_showcase.png")
 
 
+# ---------------------------------------------------------------------------
+# Figure E: Agentic Multi-Turn Decision Closed-Loop (Editorial Style)
+# ---------------------------------------------------------------------------
+
+def generate_agentic_loop_diagram() -> None:
+    """Render `docs/images/agentic_loop_diagram.png` showing the 5-step Agentic loop."""
+    fig, ax = plt.subplots(figsize=(14.4, 6.4), dpi=200, facecolor=C_BG)
+    ax.set_facecolor(C_BG)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0.8, 45.8)
+    ax.axis("off")
+
+    # Header
+    ax.text(2.0, 43.2, "什么是 Agentic？模型在环境中的多轮决策闭环", fontsize=17.0, fontweight="bold", color=C_TEXT)
+    ax.text(
+        2.0,
+        40.0,
+        "模型不再“一次猜完就结束”，而是每轮根据 RDKit 的实时反馈自主决定下一步修改或终止交卷",
+        fontsize=10.3,
+        color=C_MUTED,
+    )
+
+    # Subtle Agent / Environment zone divider
+    agent_band = FancyBboxPatch(
+        (1.0, 16.9),
+        98.0,
+        20.9,
+        boxstyle="round,pad=0.2,rounding_size=1.3",
+        facecolor="#F8FAFC",
+        edgecolor="#DCE5F0",
+        linewidth=1.2,
+        zorder=0,
+    )
+    ax.add_patch(agent_band)
+    zone_pill = FancyBboxPatch(
+        (2.2, 35.1),
+        19.6,
+        2.0,
+        boxstyle="round,pad=0.08,rounding_size=0.5",
+        facecolor="#E7EFF8",
+        edgecolor="none",
+        zorder=1,
+    )
+    ax.add_patch(zone_pill)
+    ax.text(12.0, 36.1, "智能体侧 · Qwen3.5-4B", fontsize=8.0, fontweight="bold", color="#2B5B84", ha="center", va="center", zorder=2)
+
+    # Dashed boundary line label
+    ax.plot([1.4, 98.6], [15.2, 15.2], linestyle=(0, (4, 4)), linewidth=1.1, color="#D1D5DB", zorder=1)
+    ax.text(
+        33.9,
+        15.2,
+        "模型 / 外部环境边界",
+        fontsize=7.6,
+        color=C_LIGHT,
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.22", facecolor=C_BG, edgecolor="none"),
+        zorder=2,
+    )
+
+    # Main 5-step row: 观察 -> 推理与决策 -> 调用外部工具 -> (RDKit) -> 读取反馈 -> 迭代或终止
+    card_y, card_h, card_w = 18.4, 11.4, 16.8
+    steps = [
+        (2.0, "01", "观察", "State", "读取当前分子状态、\n5 项硬目标与历史改动", "#5E8BB8", "#2B5B84", "#F4F8FC"),
+        (21.8, "02", "推理与决策", "Reason", "简短药化分析（2–4 句），\n定位短板并规划新改动", "#6D7BAE", "#3D4B7A", "#F5F6FB"),
+        (41.6, "03", "调用外部工具", "Action", "输出 1 条 tool_call，\n提交候选 SMILES 验证", "#4F9067", "#166534", "#F3FAF6"),
+        (61.4, "04", "读取反馈", "Observation", "接收 JSON 理化指标、\n报错提示与剩余预算", "#CF9630", "#8A5A00", "#FDF9F0"),
+        (81.2, "05", "迭代或终止", "Decide", "自主判断：继续下一轮\n试错，还是收口交卷", "#3F7D70", "#1E564B", "#F2F9F7"),
+    ]
+    for sx, badge, title, en_tag, desc, border, tc, badge_bg in steps:
+        # Subtle shadow
+        shadow = FancyBboxPatch(
+            (sx + 0.22, card_y - 0.28),
+            card_w,
+            card_h,
+            boxstyle="round,pad=0.18,rounding_size=1.0",
+            facecolor="#E5E9F0",
+            edgecolor="none",
+            alpha=0.55,
+            zorder=2,
+        )
+        ax.add_patch(shadow)
+        card = FancyBboxPatch(
+            (sx, card_y),
+            card_w,
+            card_h,
+            boxstyle="round,pad=0.18,rounding_size=1.0",
+            facecolor="#FFFFFF",
+            edgecolor=border,
+            linewidth=1.8,
+            zorder=3,
+        )
+        ax.add_patch(card)
+        # Soft tinted top strip
+        strip = FancyBboxPatch(
+            (sx + 0.12, card_y + card_h - 3.65),
+            card_w - 0.24,
+            3.5,
+            boxstyle="round,pad=0.04,rounding_size=0.78",
+            facecolor=badge_bg,
+            edgecolor="none",
+            zorder=4,
+        )
+        ax.add_patch(strip)
+        bp = FancyBboxPatch(
+            (sx + 0.85, card_y + card_h - 2.75),
+            2.95,
+            1.75,
+            boxstyle="round,pad=0.06,rounding_size=0.45",
+            facecolor=border,
+            edgecolor="none",
+            zorder=5,
+        )
+        ax.add_patch(bp)
+        ax.text(sx + 2.32, card_y + card_h - 1.88, badge, fontsize=8.0, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=6)
+        ax.text(sx + 15.85, card_y + card_h - 1.88, en_tag, fontsize=7.2, color=border, fontweight="bold", ha="right", va="center", zorder=5)
+        ax.text(sx + card_w / 2, card_y + 5.7, title, fontsize=11.4, fontweight="bold", color=tc, ha="center", va="center", zorder=5)
+        ax.text(sx + card_w / 2, card_y + 2.55, desc, fontsize=8.3, color=C_MUTED, ha="center", va="center", linespacing=1.45, zorder=5)
+
+    # Horizontal arrows between Agent steps: 01->02, 02->03, 04->05
+    h_arrow = dict(arrowstyle="-|>", mutation_scale=15, lw=2.0, color="#64748B", zorder=5)
+    mid_y = card_y + card_h / 2
+    for x_left, x_right in [(19.05, 21.55), (38.85, 41.35), (78.45, 80.95)]:
+        ax.add_patch(FancyArrowPatch((x_left, mid_y), (x_right, mid_y), **h_arrow))
+
+    # Top return loop: 05 -> 01 (when not converged and budget > 0)
+    loop_y = 33.4
+    loop_path_x = [89.6, 89.6, 10.4, 10.4]
+    loop_path_y = [card_y + card_h + 0.25, loop_y, loop_y, card_y + card_h + 0.7]
+    ax.plot(loop_path_x[:3], loop_path_y[:3], color="#3F7D70", lw=2.0, solid_joinstyle="round", zorder=4)
+    ax.add_patch(
+        FancyArrowPatch(
+            (10.4, loop_y),
+            (10.4, card_y + card_h + 0.22),
+            arrowstyle="-|>",
+            mutation_scale=15,
+            lw=2.0,
+            color="#3F7D70",
+            zorder=5,
+        )
+    )
+    loop_pill = FancyBboxPatch(
+        (29.0, loop_y - 1.15),
+        44.0,
+        2.3,
+        boxstyle="round,pad=0.1,rounding_size=0.65",
+        facecolor="#E6F4F0",
+        edgecolor="#9AC9BC",
+        linewidth=1.2,
+        zorder=6,
+    )
+    ax.add_patch(loop_pill)
+    ax.text(
+        51.0,
+        loop_y,
+        "未达标且预算 > 0：保留完整历史上下文，进入下一轮迭代（最多 4 次工具调用）",
+        fontsize=8.3,
+        fontweight="bold",
+        color="#1E564B",
+        ha="center",
+        va="center",
+        zorder=7,
+    )
+
+    # Bottom row: Entry (left) · RDKit Environment (center) · Final Answer (right)
+    bot_y, bot_h = 3.2, 8.8
+
+    # 1) Entry card aligned under step 01
+    entry_box = FancyBboxPatch(
+        (2.0, bot_y),
+        25.2,
+        bot_h,
+        boxstyle="round,pad=0.18,rounding_size=1.0",
+        facecolor="#F9FAFB",
+        edgecolor="#CBD5E1",
+        linewidth=1.5,
+        zorder=3,
+    )
+    ax.add_patch(entry_box)
+    ax.text(14.6, bot_y + 6.45, "起点 · 初始输入", fontsize=9.8, fontweight="bold", color=C_TEXT, ha="center", va="center", zorder=4)
+    ax.text(
+        14.6,
+        bot_y + 3.05,
+        "System Prompt + Seed SMILES\n当前性质诊断 · 5 项硬目标 · 预算 4 次",
+        fontsize=8.2,
+        color=C_MUTED,
+        ha="center",
+        va="center",
+        linespacing=1.45,
+        zorder=4,
+    )
+    ax.add_patch(
+        FancyArrowPatch(
+            (10.4, bot_y + bot_h + 0.22),
+            (10.4, card_y - 0.25),
+            arrowstyle="-|>",
+            mutation_scale=15,
+            lw=1.9,
+            color="#64748B",
+            zorder=5,
+        )
+    )
+    ax.text(
+        10.4,
+        15.2,
+        " Turn 0 输入 ",
+        fontsize=7.4,
+        color="#475569",
+        fontweight="bold",
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.2", facecolor="#F1F5F9", edgecolor="#CBD5E1", lw=0.8),
+        zorder=6,
+    )
+
+    # 2) RDKit Environment card aligned under steps 03 & 04
+    env_box = FancyBboxPatch(
+        (41.6, bot_y),
+        36.6,
+        bot_h,
+        boxstyle="round,pad=0.18,rounding_size=1.0",
+        facecolor="#FFFBF2",
+        edgecolor="#DFAC4A",
+        linewidth=1.8,
+        zorder=3,
+    )
+    ax.add_patch(env_box)
+    env_pill = FancyBboxPatch(
+        (42.8, bot_y + 5.7),
+        7.8,
+        1.75,
+        boxstyle="round,pad=0.06,rounding_size=0.45",
+        facecolor="#CF9630",
+        edgecolor="none",
+        zorder=4,
+    )
+    ax.add_patch(env_pill)
+    ax.text(46.7, bot_y + 6.58, "外部环境", fontsize=7.6, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=5)
+    ax.text(51.8, bot_y + 6.58, "本地 RDKit 工具引擎（CPU < 5ms）", fontsize=9.6, fontweight="bold", color="#8A5A00", ha="left", va="center", zorder=4)
+    ax.text(
+        59.9,
+        bot_y + 3.0,
+        "执行 evaluate_molecule / compare_molecules\n校验合法性 · 计算性质与警示基团 · 顶部附带 [已用 k/4] 预算提醒",
+        fontsize=8.05,
+        color="#6B5630",
+        ha="center",
+        va="center",
+        linespacing=1.45,
+        zorder=4,
+    )
+    # 03 -> RDKit
+    ax.add_patch(
+        FancyArrowPatch(
+            (50.0, card_y - 0.25),
+            (50.0, bot_y + bot_h + 0.22),
+            arrowstyle="-|>",
+            mutation_scale=15,
+            lw=2.0,
+            color="#4F9067",
+            zorder=5,
+        )
+    )
+    ax.text(
+        50.0,
+        15.2,
+        " 候选 SMILES ",
+        fontsize=7.4,
+        color="#166534",
+        fontweight="bold",
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.2", facecolor="#ECFDF5", edgecolor="#9AC6A9", lw=0.8),
+        zorder=6,
+    )
+    # RDKit -> 04
+    ax.add_patch(
+        FancyArrowPatch(
+            (69.8, bot_y + bot_h + 0.22),
+            (69.8, card_y - 0.25),
+            arrowstyle="-|>",
+            mutation_scale=15,
+            lw=2.0,
+            color="#CF9630",
+            zorder=5,
+        )
+    )
+    ax.text(
+        69.8,
+        15.2,
+        " JSON 诊断 + 预算 ",
+        fontsize=7.4,
+        color="#8A5A00",
+        fontweight="bold",
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.2", facecolor="#FEF9EC", edgecolor="#DFAC4A", lw=0.8),
+        zorder=6,
+    )
+
+    # 3) Exit card aligned under step 05
+    exit_box = FancyBboxPatch(
+        (81.2, bot_y),
+        16.8,
+        bot_h,
+        boxstyle="round,pad=0.18,rounding_size=1.0",
+        facecolor="#F1FAF4",
+        edgecolor="#52946B",
+        linewidth=1.8,
+        zorder=3,
+    )
+    ax.add_patch(exit_box)
+    ax.text(89.6, bot_y + 6.45, "终点 · 输出答案", fontsize=9.8, fontweight="bold", color="#166534", ha="center", va="center", zorder=4)
+    ax.text(
+        89.6,
+        bot_y + 3.05,
+        "<answer>SMILES</answer>\n预算耗尽仍调工具则截断",
+        fontsize=8.0,
+        color="#2F6B48",
+        ha="center",
+        va="center",
+        linespacing=1.45,
+        zorder=4,
+    )
+    ax.add_patch(
+        FancyArrowPatch(
+            (89.6, card_y - 0.25),
+            (89.6, bot_y + bot_h + 0.22),
+            arrowstyle="-|>",
+            mutation_scale=15,
+            lw=2.0,
+            color="#52946B",
+            zorder=5,
+        )
+    )
+    ax.text(
+        89.6,
+        15.2,
+        " 达标 / 预算 = 0 ",
+        fontsize=7.4,
+        color="#166534",
+        fontweight="bold",
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.2", facecolor="#DCFCE7", edgecolor="#78AE8A", lw=0.8),
+        zorder=6,
+    )
+
+    fig.savefig(OUT_DIR / "agentic_loop_diagram.png", dpi=200, facecolor=C_BG, bbox_inches="tight", pad_inches=0.28)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Figure F: Evolution from Base Model -> Agentic Base -> Agentic RL
+# ---------------------------------------------------------------------------
+
+def generate_agentic_rl_evolution() -> None:
+    """Render `docs/images/agentic_rl_evolution.png` comparing the 3 paradigm stages."""
+    fig, ax = plt.subplots(figsize=(14.4, 6.7), dpi=200, facecolor=C_BG)
+    ax.set_facecolor(C_BG)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0.5, 48.0)
+    ax.axis("off")
+
+    # Header
+    ax.text(1.8, 45.2, "从基础模型到 Agentic RL：三阶段演进关系", fontsize=17.0, fontweight="bold", color=C_TEXT)
+    ax.text(
+        1.8,
+        42.0,
+        "同样基于 Qwen3.5-4B，拆开看“接入工具”与“强化学习后训练”分别改变了什么（40 个未见分子实测）",
+        fontsize=10.3,
+        color=C_MUTED,
+    )
+
+    stages = [
+        {
+            "x": 1.8,
+            "stage": "STAGE 1",
+            "title": "基础模型",
+            "sub": "Qwen3.5-4B（Text-Only）",
+            "bg": "#FDF8F8",
+            "edge": "#DFBEBD",
+            "lw": 1.6,
+            "accent": "#B97A78",
+            "title_col": "#7F1D1D",
+            "rows": [
+                ("交互形态", "单轮纯文本问答，无反馈闭环"),
+                ("外部工具", "无工具，全靠参数记忆硬猜"),
+                ("参数状态", "权重冻结，未做后训练"),
+            ],
+            "note": "瓶颈：易写错 SMILES，无法纠错",
+            "note_bg": "#FDE8E8",
+            "note_col": "#991B1B",
+            "foot_1": "有效修改 5.0%  ·  全达标 0.0%",
+            "foot_2": "截断率 0.0%  ·  Reward -0.449",
+            "kind": "base",
+        },
+        {
+            "x": 36.2,
+            "stage": "STAGE 2",
+            "title": "接入工具的基础模型",
+            "sub": "Base + RDKit（Agentic）",
+            "bg": "#F6FAFD",
+            "edge": "#B7CDE3",
+            "lw": 1.6,
+            "accent": "#5E8BB8",
+            "title_col": "#1E466E",
+            "rows": [
+                ("交互形态", "多轮闭环（形式上已 Agentic）"),
+                ("外部工具", "接入 2 个本地 RDKit 工具（≤ 4 次）"),
+                ("参数状态", "权重冻结，仅靠 Prompt 约束"),
+            ],
+            "note": "瓶颈：会调工具难收敛，85.0% 超时截断",
+            "note_bg": "#FEF3C7",
+            "note_col": "#92400E",
+            "foot_1": "有效修改 5.0%  ·  全达标 2.5%",
+            "foot_2": "截断率 85.0%  ·  Reward -0.429",
+            "kind": "agentic",
+        },
+        {
+            "x": 70.6,
+            "stage": "STAGE 3",
+            "title": "Agentic RL 模型",
+            "sub": "MolOpt-RL（Step 20, PPO）",
+            "bg": "#F4FBF6",
+            "edge": "#8EC09F",
+            "lw": 2.1,
+            "accent": "#4A8B63",
+            "title_col": "#14532D",
+            "rows": [
+                ("交互形态", "同样的多轮闭环（≤ 4 次预算）"),
+                ("外部工具", "同样的 2 个本地 RDKit 工具"),
+                ("参数状态", "LoRA 权重经 20 步 PPO 优化"),
+            ],
+            "note": "跃迁：读懂反馈定向改，按时收口交卷",
+            "note_bg": "#DCFCE7",
+            "note_col": "#166534",
+            "foot_1": "有效修改 90.0%  ·  全达标 15.0%",
+            "foot_2": "截断率 0.0%  ·  Reward +0.589",
+            "kind": "rl",
+        },
+    ]
+
+    card_w, card_y, card_h = 27.6, 5.2, 33.8
+    for st in stages:
+        x = st["x"]
+        cx = x + card_w / 2
+        shadow = FancyBboxPatch(
+            (x + 0.24, card_y - 0.3),
+            card_w,
+            card_h,
+            boxstyle="round,pad=0.22,rounding_size=1.3",
+            facecolor="#E5E9F0",
+            edgecolor="none",
+            alpha=0.5,
+            zorder=1,
+        )
+        ax.add_patch(shadow)
+        card = FancyBboxPatch(
+            (x, card_y),
+            card_w,
+            card_h,
+            boxstyle="round,pad=0.22,rounding_size=1.3",
+            facecolor=st["bg"],
+            edgecolor=st["edge"],
+            linewidth=st["lw"],
+            zorder=2,
+        )
+        ax.add_patch(card)
+
+        # Stage pill + title + subtitle
+        sp = FancyBboxPatch(
+            (x + 1.5, card_y + card_h - 3.3),
+            6.5,
+            1.85,
+            boxstyle="round,pad=0.06,rounding_size=0.45",
+            facecolor=st["accent"],
+            edgecolor="none",
+            zorder=3,
+        )
+        ax.add_patch(sp)
+        ax.text(x + 4.75, card_y + card_h - 2.38, st["stage"], fontsize=7.6, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=4)
+        ax.text(cx, card_y + card_h - 5.6, st["title"], fontsize=13.0, fontweight="bold", color=st["title_col"], ha="center", va="center", zorder=3)
+        ax.text(cx, card_y + card_h - 8.0, st["sub"], fontsize=8.8, color=C_MUTED, ha="center", va="center", zorder=3)
+
+        # Mini architecture schematic box inside each card
+        mx, my, mw, mh = x + 1.5, card_y + 18.0, card_w - 3.0, 6.4
+        mbox = FancyBboxPatch(
+            (mx, my),
+            mw,
+            mh,
+            boxstyle="round,pad=0.1,rounding_size=0.8",
+            facecolor="#FFFFFF",
+            edgecolor=st["edge"],
+            linewidth=1.1,
+            zorder=3,
+        )
+        ax.add_patch(mbox)
+        mcy = my + mh / 2
+        if st["kind"] == "base":
+            for bx, bw, btxt, bbg, bed, btc in [
+                (mx + 1.0, 4.8, "输入\n分子", "#F3F4F6", "#CBD5E1", C_TEXT),
+                (mx + 8.3, 8.0, "LLM\n(冻结权重)", "#FDF2F2", "#D69E9C", "#7F1D1D"),
+                (mx + 18.8, 4.8, "直接\n盲猜", "#F3F4F6", "#CBD5E1", C_TEXT),
+            ]:
+                ax.add_patch(FancyBboxPatch((bx, mcy - 1.9), bw, 3.8, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor=bbg, edgecolor=bed, lw=1.2, zorder=4))
+                ax.text(bx + bw / 2, mcy, btxt, fontsize=7.6, fontweight="bold", color=btc, ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyArrowPatch((mx + 6.0, mcy), (mx + 8.1, mcy), arrowstyle="-|>", mutation_scale=11, lw=1.4, color="#B97A78", zorder=5))
+            ax.add_patch(FancyArrowPatch((mx + 16.5, mcy), (mx + 18.6, mcy), arrowstyle="-|>", mutation_scale=11, lw=1.4, color="#B97A78", zorder=5))
+        elif st["kind"] == "agentic":
+            ax.add_patch(FancyBboxPatch((mx + 0.8, mcy - 1.85), 7.8, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#EFF6FF", edgecolor="#7FA5CB", lw=1.2, zorder=4))
+            ax.text(mx + 4.7, mcy, "LLM\n(冻结权重)", fontsize=7.4, fontweight="bold", color="#1E466E", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyBboxPatch((mx + 11.8, mcy - 1.85), 5.3, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#FFFBEB", edgecolor="#DFAC4A", lw=1.2, zorder=4))
+            ax.text(mx + 14.45, mcy, "RDKit\n工具", fontsize=7.4, fontweight="bold", color="#8A5A00", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyBboxPatch((mx + 19.3, mcy - 1.85), 4.5, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#FEF3C7", edgecolor="#D97706", lw=1.2, linestyle="--", zorder=4))
+            ax.text(mx + 21.55, mcy, "易超时\n截断", fontsize=7.1, fontweight="bold", color="#92400E", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyArrowPatch((mx + 8.75, mcy + 0.7), (mx + 11.65, mcy + 0.7), arrowstyle="-|>", mutation_scale=10, lw=1.35, color="#5E8BB8", zorder=5))
+            ax.add_patch(FancyArrowPatch((mx + 11.65, mcy - 0.7), (mx + 8.75, mcy - 0.7), arrowstyle="-|>", mutation_scale=10, lw=1.35, color="#CF9630", zorder=5))
+            ax.add_patch(FancyArrowPatch((mx + 17.25, mcy), (mx + 19.15, mcy), arrowstyle="-|>", mutation_scale=10, lw=1.3, linestyle="--", color="#D97706", zorder=5))
+        else:
+            ax.add_patch(FancyBboxPatch((mx + 0.8, mcy - 1.85), 7.8, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#ECFDF5", edgecolor="#4A8B63", lw=1.4, zorder=4))
+            ax.text(mx + 4.7, mcy, "LLM+LoRA\n(PPO 优化)", fontsize=7.3, fontweight="bold", color="#14532D", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyBboxPatch((mx + 11.8, mcy - 1.85), 5.3, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#FFFBEB", edgecolor="#DFAC4A", lw=1.2, zorder=4))
+            ax.text(mx + 14.45, mcy, "RDKit\n工具", fontsize=7.4, fontweight="bold", color="#8A5A00", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyBboxPatch((mx + 19.3, mcy - 1.85), 4.5, 3.7, boxstyle="round,pad=0.08,rounding_size=0.55", facecolor="#DCFCE7", edgecolor="#4A8B63", lw=1.3, zorder=4))
+            ax.text(mx + 21.55, mcy, "稳定\n交卷", fontsize=7.4, fontweight="bold", color="#14532D", ha="center", va="center", linespacing=1.25, zorder=5)
+            ax.add_patch(FancyArrowPatch((mx + 8.75, mcy + 0.7), (mx + 11.65, mcy + 0.7), arrowstyle="-|>", mutation_scale=10, lw=1.35, color="#4A8B63", zorder=5))
+            ax.add_patch(FancyArrowPatch((mx + 11.65, mcy - 0.7), (mx + 8.75, mcy - 0.7), arrowstyle="-|>", mutation_scale=10, lw=1.35, color="#CF9630", zorder=5))
+            ax.add_patch(FancyArrowPatch((mx + 17.25, mcy), (mx + 19.15, mcy), arrowstyle="-|>", mutation_scale=10, lw=1.4, color="#4A8B63", zorder=5))
+
+        # Key traits rows
+        ry = card_y + 15.1
+        for label, val in st["rows"]:
+            ax.text(x + 1.8, ry, label, fontsize=8.4, fontweight="bold", color=st["title_col"], va="center", zorder=3)
+            ax.text(x + 7.9, ry, val, fontsize=8.3, color=C_TEXT, va="center", zorder=3)
+            ry -= 2.55
+
+        # Diagnostic / breakthrough pill
+        npill = FancyBboxPatch(
+            (x + 1.5, card_y + 5.75),
+            card_w - 3.0,
+            2.45,
+            boxstyle="round,pad=0.08,rounding_size=0.6",
+            facecolor=st["note_bg"],
+            edgecolor="none",
+            zorder=3,
+        )
+        ax.add_patch(npill)
+        ax.text(cx, card_y + 6.98, st["note"], fontsize=8.2, fontweight="bold", color=st["note_col"], ha="center", va="center", zorder=4)
+
+        # Bottom stat footer
+        foot = FancyBboxPatch(
+            (x + 1.5, card_y + 1.15),
+            card_w - 3.0,
+            3.75,
+            boxstyle="round,pad=0.08,rounding_size=0.7",
+            facecolor=st["accent"],
+            edgecolor="none",
+            zorder=3,
+        )
+        ax.add_patch(foot)
+        ax.text(cx, card_y + 3.65, st["foot_1"], fontsize=8.5, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=4)
+        ax.text(cx, card_y + 2.02, st["foot_2"], fontsize=8.1, color="#F3F4F6", ha="center", va="center", zorder=4)
+
+    # Evolution transition arrows between stages
+    transitions = [
+        (30.1, 35.9, "+ Prompt\n+ RDKit", "接入闭环\n成为 Agent", "#5E8BB8", "#EAF2FA", "#1E466E"),
+        (64.5, 70.3, "+ 奖励函数\n+ PPO 训练", "优化策略\n学会用工具", "#4A8B63", "#E6F5EC", "#14532D"),
+    ]
+    ay = card_y + card_h * 0.56
+    for x0, x1, top_txt, bot_txt, col, pbg, ptc in transitions:
+        mx = (x0 + x1) / 2
+        tp = FancyBboxPatch(
+            (x0 + 0.22, ay + 1.65),
+            x1 - x0 - 0.44,
+            3.7,
+            boxstyle="round,pad=0.06,rounding_size=0.55",
+            facecolor=pbg,
+            edgecolor=col,
+            linewidth=1.0,
+            zorder=5,
+        )
+        ax.add_patch(tp)
+        ax.text(mx, ay + 3.5, top_txt, fontsize=6.7, fontweight="bold", color=ptc, ha="center", va="center", linespacing=1.32, zorder=6)
+        ax.add_patch(
+            FancyArrowPatch(
+                (x0 + 0.28, ay),
+                (x1 - 0.28, ay),
+                arrowstyle="-|>",
+                mutation_scale=18,
+                lw=2.6,
+                color=col,
+                zorder=5,
+            )
+        )
+        ax.text(mx, ay - 2.35, bot_txt, fontsize=7.4, fontweight="bold", color=ptc, ha="center", va="center", linespacing=1.3, zorder=5)
+
+    # Bottom takeaway strip
+    tip = FancyBboxPatch(
+        (14.5, 1.35),
+        71.0,
+        2.35,
+        boxstyle="round,pad=0.08,rounding_size=0.65",
+        facecolor="#F3F4F6",
+        edgecolor="#E5E7EB",
+        linewidth=1.0,
+        zorder=2,
+    )
+    ax.add_patch(tip)
+    ax.text(
+        50.0,
+        2.52,
+        "核心区别：Stage 1 → 2 搭起的是外部交互闭环（Agentic）；Stage 2 → 3 环境不变，用 RL 升级的是模型内部决策策略。",
+        fontsize=8.6,
+        fontweight="bold",
+        color=C_TEXT,
+        ha="center",
+        va="center",
+        zorder=3,
+    )
+
+    fig.savefig(OUT_DIR / "agentic_rl_evolution.png", dpi=200, facecolor=C_BG, bbox_inches="tight", pad_inches=0.28)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Figure G: What is SMILES? (Aspirin 2D Structure <-> SMILES Anatomy)
+# ---------------------------------------------------------------------------
+
+def generate_smiles_illustration() -> None:
+    """Render `docs/images/smiles_illustration.png` using exact RDKit 2D layout for Aspirin."""
+    smiles = "CC(=O)Oc1ccccc1C(=O)O"
+    mol = Chem.MolFromSmiles(smiles)
+    assert mol is not None
+    rdDepictor.SetPreferCoordGen(True)
+    rdDepictor.Compute2DCoords(mol)
+
+    # Rotate 2D coordinates so ester group (0..3) is on the left and acid group (10..12) on the right.
+    conf = mol.GetConformer()
+    pts = np.array([[conf.GetAtomPosition(i).x, conf.GetAtomPosition(i).y] for i in range(mol.GetNumAtoms())])
+    c_ester = pts[[0, 1, 2, 3]].mean(axis=0)
+    c_acid = pts[[10, 11, 12]].mean(axis=0)
+    vec = c_acid - c_ester
+    angle = -math.atan2(vec[1], vec[0])
+    ca, sa = math.cos(angle), math.sin(angle)
+    rot = np.array([[ca, -sa], [sa, ca]])
+    pts_rot = pts @ rot.T
+    # Keep benzene ring sitting slightly below the ester-acid line for clean horizontal balance.
+    c_ring_y = pts_rot[[4, 5, 6, 7, 8, 9], 1].mean()
+    c_side_y = pts_rot[[0, 1, 2, 3, 10, 11, 12], 1].mean()
+    if c_ring_y > c_side_y:
+        pts_rot[:, 1] *= -1.0
+    for i, (px, py) in enumerate(pts_rot):
+        conf.SetAtomPosition(i, (float(px), float(py), 0.0))
+
+    # Color groups matching the exact editorial palette
+    ester_atoms, ester_bonds = [0, 1, 2, 3], [0, 1, 2]
+    ring_atoms, ring_bonds = [4, 5, 6, 7, 8, 9], [4, 5, 6, 7, 8, 12]
+    acid_atoms, acid_bonds = [10, 11, 12], [10, 11]
+
+    col_ester = (0.78, 0.91, 0.83)
+    col_ring = (0.80, 0.89, 0.96)
+    col_acid = (0.97, 0.89, 0.72)
+
+    atom_colors: dict[int, tuple[float, float, float]] = {}
+    bond_colors: dict[int, tuple[float, float, float]] = {}
+    for a in ester_atoms:
+        atom_colors[a] = col_ester
+    for a in ring_atoms:
+        atom_colors[a] = col_ring
+    for a in acid_atoms:
+        atom_colors[a] = col_acid
+    for b in ester_bonds:
+        bond_colors[b] = col_ester
+    for b in ring_bonds:
+        bond_colors[b] = col_ring
+    for b in acid_bonds:
+        bond_colors[b] = col_acid
+
+    # Mark the ring-closure carbons matching `c1...1`
+    mol.GetAtomWithIdx(4).SetProp("atomNote", "1")
+    mol.GetAtomWithIdx(9).SetProp("atomNote", "1")
+
+    img_w, img_h = 1120, 620
+    drawer = rdMolDraw2D.MolDraw2DCairo(img_w, img_h)
+    opts = drawer.drawOptions()
+    opts.clearBackground = True
+    opts.bondLineWidth = 3.4
+    opts.continuousHighlight = True
+    opts.fillHighlights = True
+    opts.highlightBondWidthMultiplier = 18
+    opts.padding = 0.13
+    opts.annotationFontScale = 0.68
+    opts.addStereoAnnotation = False
+    opts.useBWAtomPalette()
+    # Restore subtle dark-charcoal carbon/red oxygen accents for crisp legibility
+    opts.updateAtomPalette({6: (0.12, 0.16, 0.22), 8: (0.76, 0.22, 0.20)})
+
+    radii = {i: 0.44 for i in range(mol.GetNumAtoms())}
+    drawer.DrawMolecule(
+        mol,
+        highlightAtoms=list(atom_colors.keys()),
+        highlightAtomColors=atom_colors,
+        highlightBonds=list(bond_colors.keys()),
+        highlightBondColors=bond_colors,
+        highlightAtomRadii=radii,
+    )
+    drawer.FinishDrawing()
+    mol_img = Image.open(io.BytesIO(drawer.GetDrawingText())).convert("RGBA")
+
+    # Compose 1:1 equal-unit editorial figure
+    fig, ax = plt.subplots(figsize=(14.4, 6.26), dpi=200, facecolor=C_BG)
+    ax.set_facecolor(C_BG)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 43.5)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    # Header
+    ax.text(2.0, 40.6, "什么是 SMILES？把化学分子“翻译”成一行字符串", fontsize=17.0, fontweight="bold", color=C_TEXT)
+    ax.text(
+        2.0,
+        37.5,
+        r"以阿司匹林（Aspirin，$\mathrm{C_9H_8O_4}$）为例：用字母、括号和数字无损编码原子、支链与环结构，让大模型直接读写",
+        fontsize=10.1,
+        color=C_MUTED,
+    )
+
+    panel_y, panel_h = 12.6, 22.4
+
+    # ---- Left Card: 2D Chemical Structure ----
+    lx, lw = 2.0, 40.0
+    ax.add_patch(FancyBboxPatch((lx + 0.22, panel_y - 0.26), lw, panel_h, boxstyle="round,pad=0.18,rounding_size=1.2", facecolor="#E5E9F0", edgecolor="none", alpha=0.5, zorder=1))
+    ax.add_patch(FancyBboxPatch((lx, panel_y), lw, panel_h, boxstyle="round,pad=0.18,rounding_size=1.2", facecolor="#FFFFFF", edgecolor="#CBD5E1", linewidth=1.6, zorder=2))
+    ax.add_patch(FancyBboxPatch((lx + 0.12, panel_y + panel_h - 3.9), lw - 0.24, 3.76, boxstyle="round,pad=0.04,rounding_size=0.95", facecolor="#F8FAFC", edgecolor="none", zorder=3))
+    ax.add_patch(FancyBboxPatch((lx + 1.4, panel_y + panel_h - 2.9), 6.8, 1.85, boxstyle="round,pad=0.06,rounding_size=0.45", facecolor="#5E8BB8", edgecolor="none", zorder=4))
+    ax.text(lx + 4.8, panel_y + panel_h - 1.98, "结构表示", fontsize=7.6, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=5)
+    ax.text(lx + 9.4, panel_y + panel_h - 1.98, "2D 化学结构式", fontsize=10.4, fontweight="bold", color=C_TEXT, ha="left", va="center", zorder=4)
+    ax.text(lx + lw - 1.5, panel_y + panel_h - 1.98, "化学家看到的图", fontsize=8.0, color=C_LIGHT, ha="right", va="center", zorder=4)
+
+    # Embed RDKit molecule preserving exact aspect ratio
+    iw = 32.0
+    ih = iw * (img_h / img_w)
+    ix0 = lx + (lw - iw) / 2
+    iy0 = panel_y + 2.0 + (panel_h - 6.0 - ih) / 2
+    ax.imshow(np.asarray(mol_img), extent=(ix0, ix0 + iw, iy0, iy0 + ih), aspect="equal", zorder=4, interpolation="lanczos")
+
+    # Small bottom legend inside left card
+    leg_items = [
+        (lx + 7.2, "#4F9067", "乙酰氧基"),
+        (lx + 16.9, "#5E8BB8", "芳香苯环（1 为成环点）"),
+        (lx + 33.4, "#CF9630", "羧基"),
+    ]
+    for dx, dcol, dtxt in leg_items:
+        ax.scatter([dx], [panel_y + 1.65], s=55, color=dcol, zorder=5)
+        ax.text(dx + 0.95, panel_y + 1.65, dtxt, fontsize=7.7, color=C_MUTED, va="center", zorder=5)
+
+    # ---- Center Bidirectional Arrow ----
+    ax0, ax1 = 42.6, 49.4
+    amx, amy = (ax0 + ax1) / 2, panel_y + panel_h / 2
+    ax.add_patch(
+        FancyBboxPatch(
+            (ax0 + 0.1, amy + 1.9),
+            ax1 - ax0 - 0.2,
+            2.3,
+            boxstyle="round,pad=0.06,rounding_size=0.5",
+            facecolor="#EEF4FB",
+            edgecolor="#B7CDE3",
+            lw=1.0,
+            zorder=4,
+        )
+    )
+    ax.text(amx, amy + 3.05, "无损编码", fontsize=7.5, fontweight="bold", color="#2B5B84", ha="center", va="center", zorder=5)
+    ax.add_patch(FancyArrowPatch((ax0 + 0.2, amy + 0.58), (ax1 - 0.2, amy + 0.58), arrowstyle="-|>", mutation_scale=15, lw=2.2, color="#4F9067", zorder=5))
+    ax.add_patch(FancyArrowPatch((ax1 - 0.2, amy - 0.58), (ax0 + 0.2, amy - 0.58), arrowstyle="-|>", mutation_scale=15, lw=2.2, color="#5E8BB8", zorder=5))
+    ax.text(amx, amy - 2.45, "RDKit 解析", fontsize=7.4, fontweight="bold", color=C_MUTED, ha="center", va="center", zorder=5)
+
+    # ---- Right Card: Color-Coded SMILES String ----
+    rx, rw = 50.0, 48.0
+    ax.add_patch(FancyBboxPatch((rx + 0.22, panel_y - 0.26), rw, panel_h, boxstyle="round,pad=0.18,rounding_size=1.2", facecolor="#E5E9F0", edgecolor="none", alpha=0.5, zorder=1))
+    ax.add_patch(FancyBboxPatch((rx, panel_y), rw, panel_h, boxstyle="round,pad=0.18,rounding_size=1.2", facecolor="#FFFFFF", edgecolor="#CBD5E1", linewidth=1.6, zorder=2))
+    ax.add_patch(FancyBboxPatch((rx + 0.12, panel_y + panel_h - 3.9), rw - 0.24, 3.76, boxstyle="round,pad=0.04,rounding_size=0.95", facecolor="#F8FAFC", edgecolor="none", zorder=3))
+    ax.add_patch(FancyBboxPatch((rx + 1.4, panel_y + panel_h - 2.9), 6.8, 1.85, boxstyle="round,pad=0.06,rounding_size=0.45", facecolor="#4F9067", edgecolor="none", zorder=4))
+    ax.text(rx + 4.8, panel_y + panel_h - 1.98, "文本表示", fontsize=7.6, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=5)
+    ax.text(rx + 9.4, panel_y + panel_h - 1.98, "SMILES 字符串", fontsize=10.4, fontweight="bold", color=C_TEXT, ha="left", va="center", zorder=4)
+    ax.text(rx + rw - 1.5, panel_y + panel_h - 1.98, "大模型读写的文本", fontsize=8.0, color=C_LIGHT, ha="right", va="center", zorder=4)
+
+    # Three matching monospace segment pills aligned left -> middle -> right
+    chunks = [
+        ("CC(=O)O", 14.0, "#EDF7F1", "#4F9067", "#14532D", "乙酰氧基", "=O 为双键支链"),
+        ("c1ccccc1", 15.8, "#EDF4FB", "#5E8BB8", "#1E466E", "芳香苯环", "小写 c · 1...1 成环"),
+        ("C(=O)O", 12.4, "#FDF6E7", "#CF9630", "#8A5A00", "羧基", "=O 挂在括号内"),
+    ]
+    gap = 0.9
+    total_cw = sum(c[1] for c in chunks) + gap * (len(chunks) - 1)
+    cur_x = rx + (rw - total_cw) / 2
+    pill_y, pill_h = panel_y + 11.4, 4.9
+
+    for code, cw, cbg, ced, ctc, lbl, sub in chunks:
+        ax.add_patch(
+            FancyBboxPatch(
+                (cur_x, pill_y),
+                cw,
+                pill_h,
+                boxstyle="round,pad=0.1,rounding_size=0.75",
+                facecolor=cbg,
+                edgecolor=ced,
+                linewidth=1.9,
+                zorder=4,
+            )
+        )
+        cx_c = cur_x + cw / 2
+        ax.text(
+            cx_c,
+            pill_y + pill_h / 2,
+            code,
+            fontsize=13.6,
+            fontweight="bold",
+            fontfamily="DejaVu Sans Mono",
+            color=ctc,
+            ha="center",
+            va="center",
+            zorder=5,
+        )
+        # Callout tick down to group description
+        ax.plot([cx_c, cx_c], [pill_y - 0.15, pill_y - 1.55], color=ced, lw=1.4, zorder=4)
+        ax.scatter([cx_c], [pill_y - 1.55], s=18, color=ced, zorder=5)
+        ax.text(cx_c, pill_y - 2.65, lbl, fontsize=9.2, fontweight="bold", color=ctc, ha="center", va="center", zorder=5)
+        ax.text(cx_c, pill_y - 4.35, sub, fontsize=7.6, color=C_MUTED, ha="center", va="center", zorder=5)
+        cur_x += cw + gap
+
+    # Subtle raw continuous string strip showing there are NO spaces inside SMILES
+    raw_box = FancyBboxPatch(
+        (rx + 2.4, panel_y + 1.45),
+        rw - 4.8,
+        3.55,
+        boxstyle="round,pad=0.08,rounding_size=0.65",
+        facecolor="#F3F5F8",
+        edgecolor="#DCE2EA",
+        linewidth=1.0,
+        zorder=3,
+    )
+    ax.add_patch(raw_box)
+    ax.text(
+        rx + 18.9,
+        panel_y + 3.72,
+        "完整连续文本：",
+        fontsize=8.5,
+        fontweight="bold",
+        color=C_MUTED,
+        ha="right",
+        va="center",
+        zorder=4,
+    )
+    ax.text(
+        rx + 19.1,
+        panel_y + 3.72,
+        "CC(=O)Oc1ccccc1C(=O)O",
+        fontsize=9.1,
+        fontweight="bold",
+        fontfamily="DejaVu Sans Mono",
+        color=C_TEXT,
+        ha="left",
+        va="center",
+        zorder=4,
+    )
+    ax.text(
+        rx + rw / 2,
+        panel_y + 2.18,
+        "中间无空格 · 模型改几个字符即可替换官能团，但括号或数字不配对就会变成非法分子",
+        fontsize=7.3,
+        color=C_MUTED,
+        ha="center",
+        va="center",
+        zorder=4,
+    )
+
+    # ---- Bottom 4-Card Grammar Quick Guide ----
+    rules = [
+        ("C  O  N  F", "大写字母 · 常规原子", "默认隐式补齐氢原子 H", "#4F9067", "#EDF7F1", "#14532D"),
+        ("c  n  o", "小写字母 · 芳香环原子", "例如苯环的 6 个碳 cccccc", "#5E8BB8", "#EDF4FB", "#1E466E"),
+        ("=   #", "化学键 · 双键与三键", "单键最常见，默认省略不写", "#6D7BAE", "#F3F4FA", "#3D4B7A"),
+        ("( )   1...1", "结构符 · 支链与闭合环", "括号引出支链，同数字首尾相连", "#CF9630", "#FDF6E7", "#8A5A00"),
+    ]
+    rw_card, rh_card, rgap = 22.65, 7.8, 1.8
+    ry_card = 1.9
+    for idx, (sym, rtitle, rdesc, rcol, rbg, rtc) in enumerate(rules):
+        bx = 2.0 + idx * (rw_card + rgap)
+        bcx = bx + rw_card / 2
+        ax.add_patch(
+            FancyBboxPatch(
+                (bx, ry_card),
+                rw_card,
+                rh_card,
+                boxstyle="round,pad=0.12,rounding_size=0.85",
+                facecolor="#FAFBFC",
+                edgecolor="#DCE3EC",
+                linewidth=1.2,
+                zorder=2,
+            )
+        )
+        ax.add_patch(
+            FancyBboxPatch(
+                (bcx - 5.4, ry_card + 4.7),
+                10.8,
+                2.15,
+                boxstyle="round,pad=0.06,rounding_size=0.45",
+                facecolor=rbg,
+                edgecolor=rcol,
+                linewidth=1.1,
+                zorder=3,
+            )
+        )
+        ax.text(bcx, ry_card + 5.78, sym, fontsize=9.1, fontweight="bold", fontfamily="DejaVu Sans Mono", color=rtc, ha="center", va="center", zorder=4)
+        ax.text(bcx, ry_card + 3.15, rtitle, fontsize=8.8, fontweight="bold", color=C_TEXT, ha="center", va="center", zorder=3)
+        ax.text(bcx, ry_card + 1.4, rdesc, fontsize=7.55, color=C_MUTED, ha="center", va="center", zorder=3)
+
+    fig.savefig(OUT_DIR / "smiles_illustration.png", dpi=200, facecolor=C_BG, bbox_inches="tight", pad_inches=0.28)
+    plt.close(fig)
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    print("1/4 Generating chemist_closed_loop.png...")
+    print("1/7 Generating chemist_closed_loop.png...")
     generate_chemist_closed_loop()
-    print("2/4 Generating pytrio_cost_breakdown.png...")
+    print("2/7 Generating pytrio_cost_breakdown.png...")
     generate_pytrio_cost_breakdown()
-    print("3/4 Generating conformer_3d_top1.png...")
+    print("3/7 Generating conformer_3d_top1.png...")
     generate_3d_studio_top1()
-    print("4/4 Generating conformer_3d_showcase.png...")
+    print("4/7 Generating conformer_3d_showcase.png...")
     generate_3d_studio_gallery()
-    for name in ("chemist_closed_loop.png", "pytrio_cost_breakdown.png", "conformer_3d_top1.png", "conformer_3d_showcase.png"):
+    print("5/7 Generating agentic_loop_diagram.png...")
+    generate_agentic_loop_diagram()
+    print("6/7 Generating agentic_rl_evolution.png...")
+    generate_agentic_rl_evolution()
+    print("7/7 Generating smiles_illustration.png...")
+    generate_smiles_illustration()
+    for name in (
+        "chemist_closed_loop.png",
+        "pytrio_cost_breakdown.png",
+        "conformer_3d_top1.png",
+        "conformer_3d_showcase.png",
+        "agentic_loop_diagram.png",
+        "agentic_rl_evolution.png",
+        "smiles_illustration.png",
+    ):
         p = OUT_DIR / name
         print(f"  - {p.name} ({p.stat().st_size / 1024:.1f} KB)")
 

@@ -5,10 +5,12 @@
 
 > **代码与复现资源**
 > 
-> - 完整代码：https://github.com/Zeyi-Lin/Agentic-RL-RDKit-PyTRIO
-> - 训练与测试数据：[`edmanft/zinc250k`](https://huggingface.co/datasets/edmanft/zinc250k)（筛选切分 `train=200 / dev=30 / test=40`，附离线精选库兜底）
-> - SwanLab：[查看本次 20 步正式训练的完整曲线与分子进化图](https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/v1/c6zf2f/runs/7sdd2nl8/chart)
-> - PyTRIO：[官网](https://pytrio.com) / [官方文档](https://docs.pytrio.com/docs)
+> - 完整代码：https://github.com/TashanGKD/MolOpt-Agentic-RL
+> - 训练与测试数据：https://modelscope.cn/datasets/testUser/zinc250k
+> - 「他山绿宝书」见魔搭灵感流：https://modelscope.cn/gallery/Tashanworld/tashan-agent4s-cookbook
+> - SwanLab：https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/v1/c6zf2f/runs/7sdd2nl8/chart
+> - 复现成本：总计 **13.52 元**，不到一杯生椰拿铁的标准价
+> - 本次智能体强化学习训练算力平台：https://pytrio.com
 
 
 药物分子优化是AI4S领域的经典问题。
@@ -27,7 +29,9 @@
 
 说干就干！本次教程我们以 药物分子优化 为主题，通过Agentic RL来优化 **Qwen3.5-4B**，来验证方法的可行性。
 
-另外，由于Agentic RL在传统GPU上训练存在上手门槛高、算力需求大的问题，并不友好。所以本次实验通过调用 PyTRIO 的Training API的方式完成。PyTRIO 是一个专为LLM后训练（监督学习、强化学习）设计的训练API，在一台普通笔记本电脑上就可以轻松完成原本复杂Agentic RL的训练。
+另外，由于Agentic RL在传统GPU上训练存在**上手门槛高、算力需求大**的问题，并不友好。
+
+所以本次实验通过调用 PyTRIO 的Training API的方式完成。PyTRIO 是一个专为LLM后训练（监督学习、强化学习）设计的训练API（兼容Tinker API），在一台普通笔记本电脑上就可以轻松完成原本复杂Agentic RL的训练。
 
 ![PyTRIO 品牌标识](./images/pytrio_logo.png)
 
@@ -181,13 +185,13 @@ Round 3 模型精准删去酰肼多余的 `-NH-` 变成干净的酰亚胺连接�
 
 ### 数据集准备
 
-本次训练使用的数据集是 **ZINC250k**（[`edmanft/zinc250k`](https://huggingface.co/datasets/edmanft/zinc250k)），它是一个包含约 25 万个类药有机小分子的经典化学数据集，源自 ZINC 数据库子集（Chemical VAE 基准）。
+本次训练使用的数据集是 **ZINC250k**（[ModelScope 镜像 `testUser/zinc250k`](https://modelscope.cn/datasets/testUser/zinc250k)，逐字节同步自 HuggingFace [`edmanft/zinc250k`](https://huggingface.co/datasets/edmanft/zinc250k)），它是一个包含约 25 万个类药有机小分子的经典化学数据集，源自 ZINC 数据库子集（Chemical VAE 基准）。
 
 每条样本除提供分子的 SMILES 结构表示及脂水分配系数（logP）、定量类药性（QED）和合成可及性评分（SAS）三项关键理化性质外，还额外包含 SELFIES 鲁棒字符串表示，广泛用于分子生成、条件优化、性质预测及化学语言模型评测。
 
 ![ZINC250k 数据集样本查看器（249k 行）](./images/zinc250k_dataset_viewer.png)
 
-在数据准备阶段，我们从 [`edmanft/zinc250k`](https://huggingface.co/datasets/edmanft/zinc250k) 随机扫描 15,000 个单片段有机分子，按以下标准筛选并去重：
+在数据准备阶段，我们从 ZINC250k 中随机扫描 15,000 个单片段有机分子（脚本默认优先从 ModelScope 无损镜像下载，不可达时自动回退至 HuggingFace），按以下标准筛选并去重：
 
 | 划分 | 规模 | 筛选条件与用途 |
 |-|-|-|
@@ -309,7 +313,7 @@ RL 的目标很直接：**固定上述工具、Prompt 与 4 次预算，更新 `
 
 ![SwanLab 20 步 PPO 训练动态总览（本地可视化）](./images/swanlab_training_curves.png)
 
-*完整交互式曲线与训练期自动生成的 10 张分子进化/帕累托图像见* [*SwanLab 实验记录*](https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/runs/7sdd2nl8)*。*
+*完整交互式曲线与训练期自动生成的 10 张分子进化/帕累托图像见* [*SwanLab 实验记录*](https://swanlab.cn/@ZeyiLin/pytrio-molopt-agent/v1/c6zf2f/runs/7sdd2nl8/chart)*。*
 
 四条曲线合在一起讲清了训练全过程：
 
@@ -372,20 +376,25 @@ RL 的目标很直接：**固定上述工具、Prompt 与 4 次预算，更新 `
 
 ## 启动训练
 
-复现实验之前，先Clone本仓库：
+> **预算参考（PyTRIO 充值建议）**
+>
+> 按本文 `v1` 默认配置完整复现：20 步 PPO 训练实测约 **¥11.78**，下面 3 组测试集评测合计约 **¥1.18**（总计约 **¥13**；若先跑 2 步冒烟测试另加几毛钱）。考虑到采样长度略有随机波动，建议在 PyTRIO 账户中**充值 ¥15–20** 即可宽裕跑完全流程；本地 RDKit 计算无需显卡且免费，SwanLab 记录也可免费或离线使用。
+
+复现实验之前，先 Clone 本仓库并进入目录：
 
 ```bash
-git clone https://github.com/Zeyi-Lin/Agentic-RL-RDKit-PyTRIO
+git clone https://github.com/TashanGKD/MolOpt-Agentic-RL
+cd MolOpt-Agentic-RL
 ```
 
-本章[仓库](https://github.com/Zeyi-Lin/Agentic-RL-RDKit-PyTRIO)的目录结构：
+本章[仓库](https://github.com/TashanGKD/MolOpt-Agentic-RL)的目录结构：
 
 ```text
-PyTRIO for Science/
+MolOpt-Agentic-RL/
 ├── pyproject.toml                       # uv 依赖与 pytest 配置
 ├── configs/
 │   └── v1.yaml                          # 本篇教程 v1 实验配置（数据、训练、评测一体化）
-├── prepare_data.py                      # ZINC-250k (HF) / 离线精选库数据切分
+├── prepare_data.py                      # ZINC-250k (ModelScope / HF) / 离线精选库数据切分
 ├── train.py                             # PyTRIO 全异步多轮 Agentic RL (PPO) 训练脚本
 ├── eval.py                              # 固定测试集并发评测（text-only / tool-use）与出图
 ├── demo_visualize.py                    # 零 API 离线 2D/3D 分子可视化演示
@@ -427,7 +436,7 @@ uv run python prepare_data.py --config configs/v1.yaml
 uv run python train.py --config configs/v1.yaml
 ```
 
-完整复现三组评测与本教程全部配图：
+完整复现三组评测：
 
 ```bash
 # 1. 基线 A：Base Model 盲猜（Text-Only）
@@ -436,14 +445,9 @@ uv run python eval.py --config configs/v1.yaml --mode text-only --run-name base-
 # 2. 基线 B：Base Model + RDKit 多轮工具（未做 RL）
 uv run python eval.py --config configs/v1.yaml --mode tool-use --run-name base-tool-use
 
-# 3. 训练中期与末期检查点（路径见 outputs/v1/checkpoints.json）
-uv run python eval.py --config configs/v1.yaml --mode tool-use --model-path "<STEP10_PATH>" --run-name molopt-rl-step10
-uv run python eval.py --config configs/v1.yaml --mode tool-use --model-path "<FINAL_PATH>" --run-name molopt-rl-ppo \
+# 3. 训练末期检查点（configs/v1.yaml 已固定最终权重名为 v1，将 <RUN_ID> 替换为训练结束日志或 outputs/v1/checkpoints.json 中的实际运行 ID）
+uv run python eval.py --config configs/v1.yaml --mode tool-use --model-path "trio://<RUN_ID>/sampler_weights/v1" --run-name molopt-rl-ppo \
   --compare-summaries outputs/eval_v1/base-text-only/summary.json outputs/eval_v1/base-tool-use/summary.json
-
-# 4. 一键生成本教程全部出版级图表到 docs/images/
-uv run python scripts/generate_tutorial_figures.py
-uv run python scripts/generate_extra_figures.py
 ```
 
 
